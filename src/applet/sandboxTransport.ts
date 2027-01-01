@@ -35,8 +35,13 @@ export function shellOrigin(): string | null {
 }
 
 const usable = (o: unknown): string | null => (typeof o === "string" && LOOPBACK.test(o) && shellOrigin() ? o : null);
-/** The web build's own, if this page isn't on it: a proxy on the app's origin would be no origin of its own. */
-const built = (): string | null => { const o = parseSandboxOrigin(__SANDBOX_ORIGIN__); return o && shellOrigin() && o !== shellOrigin() ? o : null; };
+/** The web build's own, if this page isn't on it: a proxy on the app's origin would be no origin of its own. Null in the
+ *  shell, which has its own (`sandboxOrigin`). */
+export const webSandboxOrigin = (): string | null => {
+  if (inShell()) return null;
+  const o = parseSandboxOrigin(__SANDBOX_ORIGIN__);
+  return o && shellOrigin() && o !== shellOrigin() ? o : null;
+};
 
 // undefined: not known yet (the shell is being asked)
 let known: string | null | undefined;
@@ -56,7 +61,7 @@ function current(): string | null | undefined {
   if (known !== undefined) return known;
   const h = hooked();
   if (h !== undefined) return (known = usable(h));
-  if (!inShell()) return (known = built());
+  if (!inShell()) return (known = webSandboxOrigin());
   return undefined;
 }
 

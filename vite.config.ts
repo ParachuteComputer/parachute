@@ -18,7 +18,7 @@ const BUILD = { at: Number(process.env.PARACHUTE_BUILD_AT || git("log", "-1", "-
 // PARACHUTE_SANDBOX_ORIGIN; unset, there is none and every frame is srcdoc. It goes into the page's code, its policy and
 // hosted.json from here alone. On this machine (http://127.0.0.1:<port>) the dev and preview servers serve it too.
 const SANDBOX = parseSandboxOrigin(process.env.PARACHUTE_SANDBOX_ORIGIN);
-if (process.env.PARACHUTE_SANDBOX_ORIGIN && !SANDBOX) throw new Error(`PARACHUTE_SANDBOX_ORIGIN must be one origin, https://<host> or http://127.0.0.1:<port>, with no path: ${JSON.stringify(process.env.PARACHUTE_SANDBOX_ORIGIN)}`);
+if (process.env.PARACHUTE_SANDBOX_ORIGIN && !SANDBOX) throw new Error(`PARACHUTE_SANDBOX_ORIGIN must be one origin, https://<host> or http://127.0.0.1:<port>, with no path (and not the self-test's own, http://127.0.0.1:59999): ${JSON.stringify(process.env.PARACHUTE_SANDBOX_ORIGIN)}`);
 
 // The app's content policy lives in src-tauri/tauri.conf.json (frame-src about: is what stops an applet frame from
 // navigating). The dev and preview servers send the same policy, so the browser the tests drive behaves like the app.

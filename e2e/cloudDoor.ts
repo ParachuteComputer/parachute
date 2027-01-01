@@ -22,6 +22,7 @@ export type CloudDoor = { origin: string; seen: string[]; slow(ms: number): void
 
 export async function startCloudDoor(build = "dist"): Promise<CloudDoor> {
   const DIST = join(ROOT, build);
+  if (!existsSync(join(DIST, "hosted.json"))) throw new Error(`${build}/ isn't built: playwright.config.ts's webServer builds it, unless a server was already running on E2E_PORT (stop that one)`);
   const hub = hubState();
   const hosted = JSON.parse(readFileSync(join(DIST, "hosted.json"), "utf8")) as { csp: string; spa: string[]; sandbox?: string };
   // the tests' hub is on this machine in the clear: a real host's policy takes https only. Nothing else is loosened.

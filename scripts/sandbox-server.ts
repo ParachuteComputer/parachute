@@ -11,7 +11,7 @@ const FILES: Record<string, string> = { "/sandbox.html": "sandbox.html", "/sandb
 
 export type SandboxServer = { origin: string; seen: string[]; close(): Promise<void> };
 
-/** Serve it on `port`. `ancestors` is asked at each request: the app's page may not have its own port yet. */
+/** Serve it on `port` (0: any free one). `ancestors` is asked at each request: the app's page may not have its own port yet. */
 export async function startSandboxServer(port: number, ancestors: () => readonly string[]): Promise<SandboxServer> {
   const seen: string[] = [];
   const server = createServer((req, res) => {
@@ -20,10 +20,11 @@ export async function startSandboxServer(port: number, ancestors: () => readonly
     const file = Object.hasOwn(FILES, path) ? FILES[path] : null;
     const answer = (status: number, body: string | Buffer, as = "", extra: Record<string, string> = {}) => { res.writeHead(status, { ...sandboxHeaders(as, ancestors()), ...extra }); res.end(body); };
     // another name for this address (DNS rebinding) gets nothing
-    if (req.headers.host !== `127.0.0.1:${port}`) return answer(404, "not found");
+    if (req.headers.host !== `127.0.0.1:${at}`) return answer(404, "not found");
     if (req.method !== "GET") return answer(405, "method not allowed", "", { allow: "GET" });
     return file ? answer(200, read(file), path) : answer(404, "not found");
   });
   await new Promise<void>((ok, no) => { server.once("error", no); server.listen(port, "127.0.0.1", ok); });
-  return { origin: `http://127.0.0.1:${port}`, seen, close: () => new Promise((ok) => { server.close(() => ok()); server.closeAllConnections(); }) };
+  const at = (server.address() as { port: number }).port;
+  return { origin: `http://127.0.0.1:${at}`, seen, close: () => new Promise((ok) => { server.close(() => ok()); server.closeAllConnections(); }) };
 }

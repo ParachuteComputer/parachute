@@ -1,6 +1,7 @@
 // The sandbox proxy's origin on the web, as the build is told it, and what whoever serves it must send
 // (docs/design/APPLET-ORIGIN.md PR 3, docs/HOSTING.md "A sandbox origin"). Pure: the build (vite.config.ts), the local
 // servers (scripts/sandbox-server.ts), the tests and the app all read it from here.
+import { isNavProbe } from "./selftest/probe";
 
 const PORT = String.raw`(?::([1-9]\d{0,4}))?`;
 const HTTPS = new RegExp(String.raw`^https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?${PORT}$`);
@@ -8,11 +9,12 @@ const HTTPS = new RegExp(String.raw`^https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\
 const LOOPBACK = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/;
 
 /** `raw` if it is one exact origin the proxy can be at: https, or http://127.0.0.1:<port>. Anything else is null: it goes
- *  into the page's `frame-src`, where a path, a wildcard or a `;` would say something else. */
+ *  into the page's `frame-src`, where a path, a wildcard or a `;` would say something else. Nor the address the self-test
+ *  tries to send a frame to: the page must refuse that one, or every applet is off. */
 export function parseSandboxOrigin(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const m = LOOPBACK.exec(raw) ?? HTTPS.exec(raw);
-  if (!m || Number(m[1] ?? 1) > 65535) return null;
+  if (!m || Number(m[1] ?? 1) > 65535 || isNavProbe(raw)) return null;
   try { return new URL(raw).origin === raw ? raw : null; } catch { return null; }
 }
 

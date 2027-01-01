@@ -10,7 +10,7 @@ import { loopbackPort, parseSandboxOrigin, sandboxHeaders } from "./sandboxOrigi
 describe("parseSandboxOrigin", () => {
   it.each(["https://frames.example", "https://a.b-c.example:8443", "http://127.0.0.1:4174"])("takes %s", (o) => { expect(parseSandboxOrigin(o)).toBe(o); });
   it.each([undefined, null, "", "https://frames.example/", "https://frames.example/x", "https://*.example", "https://*", "https:", "*", "http://frames.example", "http://localhost:4174", "http://127.0.0.1", "http://127.0.0.1:*",
-    "http://127.0.0.1:0", "http://127.0.0.1:80", "http://127.0.0.1:65536", "https://frames.example:443", "https://u@frames.example", "https://Frames.example", "https://a.example https://b.example", "https://a.example;script-src", "https://a.example\n", "'self'", "data:"])(
+    "http://127.0.0.1:0", "http://127.0.0.1:80", "http://127.0.0.1:59999", "http://127.0.0.1:65536", "https://frames.example:443", "https://u@frames.example", "https://Frames.example", "https://a.example https://b.example", "https://a.example;script-src", "https://a.example\n", "'self'", "data:"])(
     "refuses %j", (o) => { expect(parseSandboxOrigin(o)).toBeNull(); });
   it("gives a port to serve only for this machine", () => {
     expect(loopbackPort("http://127.0.0.1:4174")).toBe(4174);
@@ -38,14 +38,13 @@ describe("what the proxy's host sends", () => {
     get(url, { agent: false, ...options }, (res) => { let body = ""; res.on("data", (c) => { body += c; }); res.on("end", () => ok({ status: res.statusCode!, body })); }).on("error", no);
   });
   it("is two files, GET only, under its own address only", async () => {
-    const port = 20000 + Math.floor(Math.random() * 12000);
-    const s = await startSandboxServer(port, () => ["http://localhost:1420"]);
+    const s = await startSandboxServer(0, () => ["http://localhost:1420"]);
     try {
       expect(await ask(`${s.origin}/sandbox.html?shell=x`)).toEqual({ status: 200, body: readFileSync("sandbox/sandbox.html", "utf8") });
       expect(await ask(`${s.origin}/sandbox.js`)).toEqual({ status: 200, body: readFileSync("sandbox/sandbox.js", "utf8") });
       for (const path of ["/", "/package.json", "/%2e%2e/package.json", "/constructor"]) expect((await ask(`${s.origin}${path}`)).status, path).toBe(404);
       expect((await ask(`${s.origin}/sandbox.html`, { method: "POST" })).status).toBe(405);
-      expect((await ask(`${s.origin}/sandbox.html`, { headers: { host: `rebound.example:${port}` } })).status).toBe(404);
+      expect((await ask(`${s.origin}/sandbox.html`, { headers: { host: `rebound.example:${new URL(s.origin).port}` } })).status).toBe(404);
     } finally { await s.close(); }
   });
 });

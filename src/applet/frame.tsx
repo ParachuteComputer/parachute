@@ -15,7 +15,7 @@ import type { Resolved } from "./needs";
 import { judge, loadedAgain, probing } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
-import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxySrc, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme } from "./sandboxTransport";
+import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxySrc, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme, webSandboxOrigin } from "./sandboxTransport";
 import { proxyAllowedNow } from "./selftest/gate";
 
 export const schemeOf = (t: Record<string, string>): ProxyScheme | undefined => (t.scheme === "light" || t.scheme === "dark" ? t.scheme : undefined);
@@ -332,14 +332,21 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const docLoaded = useCallback((key: string) => {
     // a second load of the same document is a navigation (stopped by the host CSP): say which frame it was. (Through the
     // proxy the violation is this frame's own already, and naming it here could clear a srcdoc frame that navigated.)
-    if (loaded.current === key) { if (!via) loadedAgain(id.current); return; }
+    if (loaded.current === key) {
+      if (via) return;
+      loadedAgain(id.current);
+      // on a web build told of a sandbox origin the page's policy lets a frame go there, and says nothing: stopped for that
+      // here (one refused is this frame's too, and judged the same a moment later)
+      if (stopOnViolation && webSandboxOrigin()) { session.current?.close(); setStopped("named"); }
+      return;
+    }
     loaded.current = key;
     // the Look's own faces, if they changed since the document was made, before the look that names them
     sendFonts(session.current, true, srcDoc);
     session.current?.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() });
     // the sheet as it is now (it may have changed since the srcdoc was made)
     if (sheetRef.current) session.current?.sendEvent("sheet", sheetCssNow());
-  }, [sendFonts, via, srcDoc]);
+  }, [sendFonts, via, srcDoc, stopOnViolation]);
 
   useEffect(() => { setStopped(false); }, [srcDoc, router, grant, stopOnViolation]);
 
@@ -364,6 +371,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       // so no frame is stopped for it (T-476 demo snag 12: Parachute's own applets no longer wait out the self-test's
       // seconds on a first start). The probe's own frame still hears it above: it is the probe's pass
       if (!own && probing() && isNavProbe(blocked)) return;
+      // nor the self-test's proxy refused by a page whose policy doesn't name it (a host still sending an older one):
+      // there is no proxy then, and the frames carry on as srcdoc
+      const proxyAt = own ? null : webSandboxOrigin();
+      if (proxyAt && (blocked === proxyAt || blocked.startsWith(`${proxyAt}/`))) return;
       if (!stopOnViolation) return;
       if (own) { s?.close(); resetProxy(); setStopped("named"); return; }
       // stop this frame if it is the one that navigated, or if no one frame can be named

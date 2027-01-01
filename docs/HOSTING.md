@@ -37,6 +37,21 @@ link), and the sign-in is kept in the browser's storage for that address.
 5. **Keep `/vault` and `/mcp` if it serves vaults there** (Cloud does, a hub does). `/vault` is also an older way in to
    Vault inside the app; nothing in the app leads to it by a page load, and it is not in `spa`.
 
+`dist/sw.js` is the web app's service worker (registered in a browser only, never in the app on a device), so a host
+must serve it at `/sw.js`. It keeps the app's own page (the one carrying `<meta name="parachute-shell">`, never another
+page the host serves) and the build's files, so the app opens with no network; a new build replaces the old one's
+files. It never keeps anything under `/api/`, `/vault`, `/oauth/`, `/account/`, `/mcp`, a request with a sign-in, or
+another origin's. It shows Web Push notifications and opens their taps on this origin only. When it finds the older
+hosted app's caches (`parachute-app`, whose worker answered every page load from its own copy), it drops them and
+loads those tabs again from the network. `dist/manifest.webmanifest` and `dist/icons/` make the page a Home Screen app
+(on an iPhone the only way Safari offers notifications).
+
+**What the policy leans on.** With `'unsafe-inline'` on the page, an injected script would run. So the page itself
+draws no HTML from a vault or a hub (everything such is drawn inside a sealed frame), and every frame is
+`sandbox="allow-scripts"` alone. `src/shell/pageSeal.test.ts` holds both over the source.
+
+`dist/.parachute/info` says which build it is (`name`, `version`, `commit`), for a host's own checks.
+
 ## A sandbox origin (optional; off unless the build is told of one)
 
 The app can run its frames on an origin of their own, as it does on a device (docs/design/APPLET-ORIGIN.md, Option C):
@@ -71,7 +86,9 @@ Deploy the origin first, then the build that names it.
    ```
 
    No `X-Frame-Options`: the app's page must be able to frame it. `sandboxHeaders` (`src/applet/sandboxOrigin.ts`) gives
-   the same headers.
+   the same headers. **Keep no request logs there, or drop their query strings:** until the
+   self-test passes on a page (about ten seconds) and wherever the proxy falls back, frames are srcdoc, and an applet in one
+   can go to this origin with what it read in the address. It is stopped then, but the request has been sent.
 4. **Build with it**: `PARACHUTE_SANDBOX_ORIGIN=https://<the sandbox origin> npm run build` (the origin alone, no path; the build
    stops on anything else). `dist/hosted.json` then has it as `sandbox`, and in the `csp`'s `frame-src`. A host that
    checks the policy must be told to accept that.
@@ -84,21 +101,6 @@ go back to srcdoc, so the page's policy keeps `'unsafe-inline'` for now.
 On this machine the dev and preview servers serve the proxy themselves when the origin is `http://127.0.0.1:<port>`:
 `PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:1421 npm run dev`. For a preview, give `vite preview` the same variable as the build.
 Never deploy a build made with a `127.0.0.1` origin.
-
-`dist/sw.js` is the web app's service worker (registered in a browser only, never in the app on a device), so a host
-must serve it at `/sw.js`. It keeps the app's own page (the one carrying `<meta name="parachute-shell">`, never another
-page the host serves) and the build's files, so the app opens with no network; a new build replaces the old one's
-files. It never keeps anything under `/api/`, `/vault`, `/oauth/`, `/account/`, `/mcp`, a request with a sign-in, or
-another origin's. It shows Web Push notifications and opens their taps on this origin only. When it finds the older
-hosted app's caches (`parachute-app`, whose worker answered every page load from its own copy), it drops them and
-loads those tabs again from the network. `dist/manifest.webmanifest` and `dist/icons/` make the page a Home Screen app
-(on an iPhone the only way Safari offers notifications).
-
-**What the policy leans on.** With `'unsafe-inline'` on the page, an injected script would run. So the page itself
-draws no HTML from a vault or a hub (everything such is drawn inside a sealed frame), and every frame is
-`sandbox="allow-scripts"` alone. `src/shell/pageSeal.test.ts` holds both over the source.
-
-`dist/.parachute/info` says which build it is (`name`, `version`, `commit`), for a host's own checks.
 
 ## Links a host may send people to
 

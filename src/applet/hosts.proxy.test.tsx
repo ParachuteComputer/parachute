@@ -170,6 +170,41 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     expect(frame.getAttribute("srcdoc")).toContain("<p>applet body</p>");
   });
 
+  it("loads through the proxy on a web build told of a sandbox origin", async () => {
+    vi.stubGlobal("__SANDBOX_ORIGIN__", "https://frames.example");
+    await seedPass("sealed", "sealed");
+    const { container } = await loadAppletFrame();
+    const frame = container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    expect(frame.getAttribute("src")).toBe(proxySrc("https://frames.example"));
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+  });
+
+  it.each([["told of", "https://frames.example", true], ["not told of", null, false]] as const)("a srcdoc applet that loads again on a web build %s a sandbox origin: the page's policy may have let it go there", async (_l, origin, stops) => {
+    vi.stubGlobal("__SANDBOX_ORIGIN__", origin);
+    await seedPass("sealed");
+    const view = await loadAppletFrame();
+    const frame = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    await waitFor(() => expect(frame.getAttribute("srcdoc")).toBeTruthy());
+    // (jsdom may have fired the first load itself)
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    expect(view.queryByRole("alert")?.textContent ?? null).toBe(stops ? view.STOPPED_MESSAGE : null);
+  });
+
+  it("a page whose policy refuses the sandbox origin stops no srcdoc applet for it", async () => {
+    vi.stubGlobal("__SANDBOX_ORIGIN__", "https://frames.example");
+    await seedPass("sealed");
+    const view = await loadAppletFrame();
+    await waitFor(() => expect(view.container.querySelector("iframe.applet-frame")?.getAttribute("srcdoc")).toBeTruthy());
+    const refused = (blockedURI: string) => act(() => { document.dispatchEvent(Object.assign(new Event("securitypolicyviolation"), { effectiveDirective: "frame-src", blockedURI })); });
+    for (const blocked of ["https://frames.example", "https://frames.example/sandbox.html?shell=x"]) refused(blocked);
+    await act(() => new Promise((r) => setTimeout(r, 600)));
+    expect(view.queryByRole("alert")).toBeNull();
+    // another address still does
+    refused("https://frames.example.evil.example/");
+    await waitFor(() => expect(view.getByRole("alert")).toBeTruthy());
+  });
+
   it("stops on a frame-src violation from the proxy, and ignores forged, stale, or bad-origin violations", async () => {
     inShell(true);
     shell.origin = PROXY;

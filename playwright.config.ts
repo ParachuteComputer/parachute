@@ -2,8 +2,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 // E2E_PORT: another port for the web build, so two runs can share a machine
 const PORT = process.env.E2E_PORT ?? "4173";
-// E2E_SANDBOX_PORT: where the second build below expects its sandbox proxy (e2e/cloudDoor.ts serves it there)
-const SANDBOX_PORT = process.env.E2E_SANDBOX_PORT ?? "4174";
+// where the second build below expects its sandbox proxy (e2e/cloudDoor.ts serves it there): the port after
+const SANDBOX_PORT = Number(PORT) + 1;
 
 // Against the web build (vite preview) and a real hub started by e2e/hub.ts.
 export default defineConfig({
@@ -50,5 +50,5 @@ export default defineConfig({
   ],
   // VITE_E2E_SIGNER: the test signer for the services tests (src/services/e2eNative.ts); only this build has it. dist-proxy is the same app told of a
   // sandbox origin (PARACHUTE_SANDBOX_ORIGIN, docs/HOSTING.md), for the specs that serve it themselves (e2e/hostile.spec.ts)
-  webServer: { command: `VITE_E2E_SIGNER=1 npm run build && PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:${SANDBOX_PORT} npx vite build --outDir dist-proxy --logLevel error && npx vite preview --port ${PORT} --strictPort`, url: `http://localhost:${PORT}`, reuseExistingServer: !process.env.CI, timeout: 120_000 },
+  webServer: { command: `VITE_E2E_SIGNER=1 npm run build && PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:${SANDBOX_PORT} npx vite build --outDir dist-proxy --logLevel error && npx vite preview --port ${PORT} --strictPort`, url: `http://localhost:${PORT}`, reuseExistingServer: !process.env.CI, timeout: 240_000 },
 });

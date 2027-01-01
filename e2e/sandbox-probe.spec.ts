@@ -579,6 +579,21 @@ for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told o
   await expect(page.getByText("This applet tried to leave its sealed frame and was stopped.")).toBeVisible({ timeout: 15_000 });
 });
 
+test("a srcdoc applet that goes to the sandbox origin, which the page's policy allows, is stopped", async ({ page }) => {
+  const own = webPorts(Number(new URL(upstream()).port)).preview, app = `http://localhost:${own.app}`;
+  // the origin doesn't answer while the page tests itself: its frames are srcdoc from then on
+  await page.route(`${own.sandbox}/**`, (r) => r.abort());
+  await firstStart(page, app, null);
+  await mountFakeHub(page, fakeNotes().map((n) => (n.id === "A-escape" ? { ...n, content: n.content.replace("https://escape.invalid/", `${own.sandbox}/sandbox.html?note=secret`) } : n)));
+  expect((await run(page)).kept?.mode).toMatch(PASS);
+  await page.unroute(`${own.sandbox}/**`);
+  const gone = page.waitForRequest(`${own.sandbox}/sandbox.html?note=secret`);
+  await spaNavigate(page, appletPath("A-escape"));
+  await allowCard(page);
+  await gone;
+  await expect(page.getByText("This applet tried to leave its sealed frame and was stopped.")).toBeVisible({ timeout: 15_000 });
+});
+
 test("a built app not told of a sandbox origin keeps srcdoc, and its policy frames nothing else", async ({ page, request }) => {
   const app = upstream();
   expect((await request.get(`${app}/`)).headers()["content-security-policy"]).toMatch(/frame-src about:(;|$)/);
