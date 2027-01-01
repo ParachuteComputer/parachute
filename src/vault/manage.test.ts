@@ -64,6 +64,38 @@ describe("the admin held for managing a vault", () => {
     expect(manageHeld(rec, "home:vault")).toBeNull();
     await expect(listReach(rec, "home:vault")).rejects.toBeInstanceOf(ManageEndedError);
   });
+  it("sets redirect: error on revoke, statements probe, listReach, readWorkingRules, and promoteWorkingRule fetches", async () => {
+    const redirects: (RequestRedirect | undefined)[] = [];
+    const fetchSpy = vi.fn(async (u: unknown, init?: RequestInit) => {
+      redirects.push(init?.redirect);
+      if (String(u).endsWith("/api/vault")) return Response.json({ name: "novel" });
+      if (String(u).endsWith("/statements")) return new Response("{}", { status: 401 });
+      if (String(u).endsWith("/api/skills")) return Response.json({ rev: "a".repeat(64), skills: [] });
+      return Response.json({ id: "r1", updatedAt: "t2" });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    const { hubLists } = await import("./manage");
+    const vr = saveVault({
+      issuer: "https://redirect.example",
+      vault: "novel",
+      tokenEndpoint: "https://redirect.example/oauth/token",
+      clientId: "c1",
+      accessToken: "everyday-tok",
+      scope: "vault:novel:read vault:novel:write",
+      addedAt: "2026-12-09T00:00:00Z",
+    });
+    const mp = { issuer: "https://redirect.example", clientId: "c1", revocationEndpoint: "https://redirect.example/oauth/revoke", applet: "home:vault" };
+    holdManage(mp, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
+    await hubLists({ issuer: vr.issuer, vault: vr.vault });
+    await listReach({ issuer: vr.issuer, vault: vr.vault }, "home:vault").catch(() => {});
+    // re-hold after 401 dropped it
+    holdManage(mp, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
+    await readWorkingRules(vr, fetchSpy as unknown as typeof fetch);
+    await promoteWorkingRule(vr, "home:vault", "records", { id: "r1", body: "x", description: "d", ifUpdatedAt: "t1", ifSkillsRev: "rev1" }, fetchSpy as unknown as typeof fetch);
+    endManageFor("home:vault");
+    expect(redirects.length).toBeGreaterThanOrEqual(7);
+    expect(redirects.every((r) => r === "error")).toBe(true);
+  });
   it("loads cleanly when accessing sessionStorage throws SecurityError", async () => {
     const desc = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
     vi.resetModules();

@@ -34,12 +34,15 @@ pub struct VaultTokensState {
     writing: Mutex<()>,
 }
 
-/// What is kept. An entry that will never read again (its Keystore key gone, damaged) holds nothing anyone can use.
+/// What is kept. A missing entry is empty; a corrupt or unreadable entry surfaces an error so nothing overwrites it.
 async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Kept, String> {
-    Ok(match store::load_which(app, Which::VaultTokens).await? {
-        Stored::Secret(s) => serde_json::from_str(&s).unwrap_or_default(),
-        Stored::Nothing | Stored::Unreadable => Kept::new(),
-    })
+    match store::load_which(app, Which::VaultTokens).await? {
+        Stored::Secret(s) if s.trim().is_empty() => Ok(Kept::new()),
+        Stored::Secret(s) => serde_json::from_str(&s)
+            .map_err(|_| "The sign-ins kept in the key store couldn't be read.".to_string()),
+        Stored::Nothing => Ok(Kept::new()),
+        Stored::Unreadable => Err("The sign-ins kept in the key store couldn't be read.".to_string()),
+    }
 }
 
 async fn write<R: Runtime>(app: &AppHandle<R>, kept: &Kept) -> Result<(), String> {
@@ -208,5 +211,24 @@ mod tests {
         vault_tokens_put(h.clone(), app.state(), BTreeMap::from([("https://a.example home".to_string(), stamped)])).await.unwrap();
         let back = get(&app).await;
         assert_eq!(serde_json::to_value(&back["https://a.example home"]).unwrap(), serde_json::json!({ "accessToken": "a2", "refreshToken": "a2-r", "issuedAt": 1_700_000_000_123u64 }));
+    }
+
+    #[tokio::test]
+    async fn corrupt_or_unreadable_entries_error_and_stay_untouched() {
+        let app = mock();
+        let h = app.handle().clone();
+        memory::put(memory::id(&h), Which::VaultTokens, Some("{corrupt-json"));
+        assert!(vault_tokens_get(h.clone(), app.state()).await.is_err());
+        assert!(vault_tokens_put(h.clone(), app.state(), one("https://b.example home", "b1")).await.is_err());
+        assert!(vault_tokens_drop(h.clone(), app.state(), "https://a.example home".into()).await.is_err());
+        assert_eq!(memory::get(memory::id(&h), Which::VaultTokens).as_deref(), Some("{corrupt-json"));
+
+        memory::put(memory::id(&h), Which::VaultTokens, Some(r#"{"https://a.example home":{"accessToken":"a1"}}"#));
+        memory::set_unreadable(memory::id(&h), Which::VaultTokens, true);
+        assert!(vault_tokens_get(h.clone(), app.state()).await.is_err());
+        assert!(vault_tokens_put(h.clone(), app.state(), one("https://b.example home", "b1")).await.is_err());
+        assert!(vault_tokens_drop(h.clone(), app.state(), "https://a.example home".into()).await.is_err());
+        memory::set_unreadable(memory::id(&h), Which::VaultTokens, false);
+        assert_eq!(get(&app).await["https://a.example home"].access_token, "a1");
     }
 }

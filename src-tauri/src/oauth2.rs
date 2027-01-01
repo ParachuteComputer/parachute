@@ -39,7 +39,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::door::Refusal;
 use crate::program::DpopKey;
-use crate::services::{self, is_loopback, normal_url, only_keys, origin_key, parse_service, read_capped, read_json, sha256_hex, Auth, Broker, HttpRes, Service, ServiceKind, ServicesState, TokenSecret, TOKENS_FILE, TOKENS_LOCK};
+use crate::services::{self, is_loopback, normal_url, only_keys, origin_key, parse_service, read_capped, read_json_checked, sha256_hex, Auth, Broker, HttpRes, Service, ServiceKind, ServicesState, TokenSecret, TOKENS_FILE, TOKENS_LOCK};
 
 /// Where a server's page sends the person back, on every build that registers the app's link scheme.
 pub const REDIRECT_URI: &str = "computer.parachute:/oauth/callback";
@@ -464,7 +464,8 @@ fn read_tokens(v: &Value, asked: &str, dpop: bool) -> Option<Tokens> {
     let tok = |f: &str| v[f].as_str().filter(|a| !a.is_empty() && a.len() <= MAX_TOKEN && a.bytes().all(|b| b.is_ascii_graphic())).map(|s| Zeroizing::new(s.to_string()));
     let kind = v["token_type"].as_str()?;
     let dpop_bound = kind.eq_ignore_ascii_case("DPoP");
-    if !(dpop_bound && dpop || kind.eq_ignore_ascii_case("Bearer")) {
+    let allowed = if dpop { dpop_bound } else { kind.eq_ignore_ascii_case("Bearer") };
+    if !allowed {
         return None;
     }
     // RFC 6749 5.1: no scope in the answer means the one asked for
@@ -511,16 +512,17 @@ impl Broker {
 
     // ── the sealed store (service-tokens.json) ──
 
-    fn oauth_sealed(&self, slot: &str) -> Option<String> {
+    fn oauth_sealed(&self, slot: &str) -> Result<Option<String>, Refusal> {
         let _t = lock(&TOKENS_LOCK);
-        read_json::<BTreeMap<String, String>>(&self.dir.join(TOKENS_FILE)).remove(slot).filter(|v| v.starts_with(SEALED))
+        let all: BTreeMap<String, String> = read_json_checked(&self.dir.join(TOKENS_FILE)).map_err(|_| no("storage", "The saved sign-ins couldn't be read."))?;
+        Ok(all.get(slot).cloned().filter(|v| v.starts_with(SEALED)))
     }
 
     /// Change the kept tokens, written whole and to the disk before this returns.
     fn oauth_change<T>(&self, f: impl FnOnce(&mut BTreeMap<String, String>) -> Result<(bool, T), Refusal>) -> Result<T, Refusal> {
         let _t = lock(&TOKENS_LOCK);
         let path = self.dir.join(TOKENS_FILE);
-        let mut all: BTreeMap<String, String> = read_json(&path);
+        let mut all: BTreeMap<String, String> = read_json_checked(&path).map_err(|_| no("storage", "The saved sign-ins couldn't be read."))?;
         let (changed, out) = f(&mut all)?;
         if changed {
             services::write_json(&path, &all).map_err(|_| no("storage", "The sign-in couldn't be written on this device."))?;
@@ -558,19 +560,20 @@ impl Broker {
     /// Is a sign-in kept for this service (whatever it opens to)?
     pub fn oauth_kept(&self, session: &str, service: &str) -> Result<bool, Refusal> {
         let call = self.call(session, service)?;
-        Ok(self.oauth_sealed(&slot_of(&call.subject, &call.service)?).is_some())
+        Ok(self.oauth_sealed(&slot_of(&call.subject, &call.service)?)?.is_some())
     }
 
     /// Is any sign-in of this applet kept, whatever it was declared as?
-    pub fn oauth_any(&self, subject: &str) -> bool {
+    pub fn oauth_any(&self, subject: &str) -> Result<bool, Refusal> {
         let _t = lock(&TOKENS_LOCK);
-        read_json::<BTreeMap<String, String>>(&self.dir.join(TOKENS_FILE)).values().any(|v| entry_of(v, &[subject.to_string()]))
+        let all: BTreeMap<String, String> = read_json_checked(&self.dir.join(TOKENS_FILE)).map_err(|_| no("storage", "The saved sign-ins couldn't be read."))?;
+        Ok(all.values().any(|v| entry_of(v, &[subject.to_string()])))
     }
 
     /// Is this applet signed in for this service, as declared now?
     pub fn oauth_status(&self, subject: &str, service: &Value) -> Result<bool, Refusal> {
         let slot = slot_of(subject, &parse_service(service)?)?;
-        let Some(sealed) = self.oauth_sealed(&slot) else { return Ok(false) };
+        let Some(sealed) = self.oauth_sealed(&slot)? else { return Ok(false) };
         Ok(open(self.token_secret()?, &slot, &sealed).is_some())
     }
 
@@ -876,7 +879,7 @@ impl Broker {
     async fn oauth_live(&self, subject: &str, slot: &str, issuer: &str, hubs: &HashSet<String>, refused: Option<&str>) -> Result<Held, Refusal> {
         let one = self.oauth.lock_of(slot);
         let _g = one.lock().await;
-        let sealed = self.oauth_sealed(slot).ok_or_else(|| again(issuer))?;
+        let sealed = self.oauth_sealed(slot)?.ok_or_else(|| again(issuer))?;
         let secret = self.token_secret()?;
         let h = open(secret, slot, &sealed).ok_or_else(|| again(issuer))?;
         if !(h.stale() || refused.is_some_and(|t| t == h.access)) {
@@ -1205,9 +1208,9 @@ pub async fn svc_oauth_stop<R: Runtime>(app: AppHandle<R>, state: State<'_, Serv
 #[tauri::command]
 pub async fn svc_oauth_status<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, subject: String, service: Option<Value>) -> Result<bool, Refusal> {
     let b = state.broker(&app)?;
-    let Some(service) = service else { return Ok(b.oauth_any(&subject)) };
+    let Some(service) = service else { return b.oauth_any(&subject) };
     // nothing kept: the platform's store isn't asked for a secret just to say no
-    if b.oauth_sealed(&slot_of(&subject, &parse_service(&service)?)?).is_none() {
+    if b.oauth_sealed(&slot_of(&subject, &parse_service(&service)?)?)?.is_none() {
         return Ok(false);
     }
     state.token_broker(&app).await?.oauth_status(&subject, &service)

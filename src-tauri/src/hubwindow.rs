@@ -32,9 +32,12 @@ static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 /// What the app's window hears when the person closes the hub's window before the hub sent them back.
 const CLOSED_EVENT: &str = "parachute-hub-window-closed";
 
-/// A page for the hub's window: http(s), none of the app's addresses, and not the hub sending the person back.
+/// A page for the hub's window: https (or plain http on loopback only), none of the app's addresses, and not the hub
+/// sending the person back.
 fn from_elsewhere(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https") && !app_address(url) && !crate::is_signin_return(url)
+    let scheme_ok = url.scheme() == "https"
+        || (url.scheme() == "http" && url.host_str().is_some_and(crate::services::is_loopback));
+    scheme_ok && !app_address(url) && !crate::is_signin_return(url)
 }
 
 /// The protocols Tauri serves the app's own content on: `<name>://localhost` on macOS, iOS and Linux, and
@@ -210,8 +213,11 @@ mod tests {
 
     #[test]
     fn only_a_hubs_pages_open_in_its_window() {
-        for elsewhere in ["https://hub.example/oauth/authorize?x=1", "http://127.0.0.1:8080/", "http://localhost:1421/", "https://mytauri.example/"] {
+        for elsewhere in ["https://hub.example/oauth/authorize?x=1", "http://127.0.0.1:8080/", "http://localhost:1421/", "http://[::1]:8080/", "https://mytauri.example/"] {
             assert!(from_elsewhere(&Url::parse(elsewhere).unwrap()), "{elsewhere}");
+        }
+        for plain_remote in ["http://hub.example/oauth/authorize?x=1", "http://example.org/", "http://my.tail1234.ts.net/", "http://100.64.0.1:1940/"] {
+            assert!(!from_elsewhere(&Url::parse(plain_remote).unwrap()), "{plain_remote}");
         }
         for here in ["http://127.0.0.1:47219/oauth/callback?code=a", "about:blank", "data:text/html,x", "blob:http://localhost:1420/x", "file:///etc/passwd", "tauri://localhost/"] {
             assert!(!from_elsewhere(&Url::parse(here).unwrap()), "{here}");

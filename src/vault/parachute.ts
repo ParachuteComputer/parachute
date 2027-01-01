@@ -78,17 +78,18 @@ const boundOrigins = (d: Record<string, unknown>): string[] =>
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** Cloud's staging keeps its vaults on a second host and lists none (its descriptor has no `bound_origins`). */
+/** Hosted Cloud and staging keep their vaults on a second host and list none (no `bound_origins`). */
+const CLOUD_VAULTS = "https://my.parachute.computer";
 const STAGING = "https://parachute-identity-staging.parachute-staging.workers.dev";
 const STAGING_VAULTS = "https://parachute-vault-do-staging.parachute-staging.workers.dev";
 /** The one rule for where a door's tokens may go: its issuer, or an origin its descriptor lists in `bound_origins` now
- *  (`listed`). Hosted Parachute Cloud lists none, so its own hosts are known here instead: its domain, and staging's
- *  second host. Never http for an https door. */
+ *  (`listed`). Hosted Parachute Cloud and staging list none, so their exact vault origins are pinned here instead.
+ *  Never http for an https door. */
 const mayHold = (address: string, issuer: string, listed: readonly string[]): boolean => {
   const u = new URL(address);
   if (u.origin === issuer) return true;
   if (u.protocol !== new URL(issuer).protocol) return false;
-  return listed.includes(u.origin) || (issuer === CLOUD && u.hostname.endsWith(".parachute.computer")) || (issuer === STAGING && u.origin === STAGING_VAULTS);
+  return listed.includes(u.origin) || (issuer === CLOUD && u.origin === CLOUD_VAULTS) || (issuer === STAGING && u.origin === STAGING_VAULTS);
 };
 
 /** What is kept here follows what a door says now: a public name it no longer lists, and a vault's address where its

@@ -19,7 +19,7 @@ const APPLETS = [
 const authorizes: string[] = [];
 
 beforeEach(() => {
-  localStorage.clear(); authorizes.length = 0;
+  localStorage.clear(); sessionStorage.clear(); authorizes.length = 0;
   for (const s of deviceGrants().subjects()) deviceGrants().revoke(s);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const u = new URL(String(input instanceof Request ? input.url : input));
@@ -102,7 +102,7 @@ describe("giving write back", () => {
     expect(url.pathname).toBe("/oauth/authorize");
     expect(url.searchParams.get("scope")).toBe("vault:letters:read");
     expect(url.searchParams.get("vault")).toBe("letters");
-    localStorage.removeItem("parachute.oauth.pending.v1");
+    sessionStorage.removeItem("parachute.oauth.pending.v1");
     // Journal allowed: write is needed, nothing is given back
     allow(wide, "journal");
     expect(await narrowIfWider(wide.key, "/settings")).toBeNull();

@@ -147,6 +147,18 @@ export const onOrigin = (raw: unknown, origin: string): raw is string => {
 function readJson<T>(key: string): T | null {
   try { return JSON.parse(localStorage.getItem(key) ?? "null") as T | null; } catch { return null; }
 }
+// Pending OAuth state/PKCE verifier live in sessionStorage (this tab only, not persisted on disk across restarts).
+try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
+function readPending(): Pending | null {
+  try { return typeof sessionStorage === "undefined" ? null : (JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? "null") as Pending | null); } catch { return null; }
+}
+function writePending(pending: Pending) {
+  sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+}
+function clearPending() {
+  try { if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
+  try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
+}
 
 /** A registration is kept per hub and return address, and on Parachute Cloud per name too (`as`): a device that
  *  registered there as plain "Vault app" registers once more under its device's name (cloudClientName). */
@@ -176,18 +188,19 @@ export function forgetClient(issuer: string) {
 }
 
 registerVaultForgetter("oauth", (scope) => {
-  if (typeof localStorage === "undefined") return;
-  if (scope.isLastVaultOnHub) {
+  if (scope.isLastVaultOnHub && typeof localStorage !== "undefined") {
     forgetClient(scope.origin);
     forgetReservedRefused(scope.origin);
   }
-  const p = readJson<Pending>(PENDING_KEY);
+  const p = readPending();
   if (p) {
     let pOrigin = p.issuer;
     try { pOrigin = new URL(p.issuer).origin; } catch { /* as-is */ }
     if (pOrigin === scope.origin && (scope.isLastVaultOnHub || p.vault === scope.vaultName)) {
-      localStorage.removeItem(PENDING_KEY);
+      clearPending();
     }
+  } else {
+    try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
   }
 });
 
@@ -212,7 +225,7 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
   if (![meta.authorization_endpoint, meta.token_endpoint, meta.registration_endpoint].every((e) => onOrigin(e, parachute.issuer))) throw new Error("That Parachute's sign-in addresses aren't on the same site. Nothing was added.");
   // a sign-in that never came back may have died on a registration the hub no longer knows: register again (only at
   // a new sign-in: its next steps follow at once, with the registration the hub just took)
-  const stale = readJson<Pending>(PENDING_KEY);
+  const stale = readPending();
   // (only one that stopped at its first step: the listing, or the consent when the key listed the vaults; past that,
   // the hub took the registration, kept so a hub whose owner approves new registrations doesn't have to again)
   if (b.fresh && stale && stale.issuer === parachute.issuer && (stale.step === "list" || (stale.step === "open" && stale.why === "signin" && stale.how === "key"))) forgetClient(parachute.issuer);
@@ -251,7 +264,7 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
     ...(b.step === "list" && b.make ? { make: b.make } : {}), ...(b.step === "open" && b.say ? { say: b.say } : {}), ...(b.step === "open" && b.move ? { move: b.move } : {}),
     issuer: parachute.issuer, tokenEndpoint: meta.token_endpoint, ...(onOrigin(revocation, parachute.issuer) ? { revocationEndpoint: revocation } : {}),
     clientId, codeVerifier, state, redirectUri: redirect, startedAt: Date.now(), how: b.how, ...(b.whose ? { whose: b.whose } : {}), ...(iss ? { iss: true as const } : {}), ...(reserved ? { reserved: true as const } : {}) };
-  localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+  writePending(pending);
   const url = new URL(meta.authorization_endpoint);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", clientId);
@@ -267,19 +280,19 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
 /** The flow this app started, if `state` is its state, without using it up (what a sign-in kept so far, before a step
  *  that may fail). */
 export function peekPending(state: string | null): Pending | null {
-  const p = readJson<Pending>(PENDING_KEY);
+  const p = readPending();
   return p && state && p.state === state ? p : null;
 }
 
 /** Drop the sign-in flow this app started (a key sign-in that the hub refused: the registration is still good). */
-export function dropPending() { localStorage.removeItem(PENDING_KEY); }
+export function dropPending() { clearPending(); }
 
 /** The flow this app started, if `state` is its state; it is then used up. A wrong state leaves it waiting (a stray link can't cancel it). */
 export function takePending(state: string, now = Date.now()): Pending | "mismatch" | null {
-  const p = readJson<Pending>(PENDING_KEY);
-  if (!p || typeof p.state !== "string" || typeof p.codeVerifier !== "string" || now - (p.startedAt ?? 0) > PENDING_TTL_MS) { localStorage.removeItem(PENDING_KEY); return null; }
+  const p = readPending();
+  if (!p || typeof p.state !== "string" || typeof p.codeVerifier !== "string" || now - (p.startedAt ?? 0) > PENDING_TTL_MS) { clearPending(); return null; }
   if (p.state !== state) return "mismatch";
-  localStorage.removeItem(PENDING_KEY);
+  clearPending();
   return p;
 }
 
@@ -306,10 +319,12 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   // it always names itself. Never sent on to a token address
   const named = typeof iss === "string" ? iss : null;
   if ((named !== null && named !== pending.issuer && named !== `${pending.issuer}/`) || (pending.iss && named === null)) throw new Error("This sign-in came back from somewhere other than the Parachute it went to. Nothing was added. Start again.");
+  if (!onOrigin(pending.tokenEndpoint, pending.issuer)) throw new Error("The token address isn't on the Parachute's own site.");
   // someone else's hub is read up to a limit (limited.ts); the person's own (or one they didn't say) as before
   const f = fetchImpl ?? (pending.whose === "theirs" ? limitedFetch() : fetch.bind(globalThis));
   const res = await f(pending.tokenEndpoint, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: pending.codeVerifier, client_id: pending.clientId, redirect_uri: pending.redirectUri }).toString(),
   });
@@ -387,9 +402,15 @@ export class RefreshError extends Error {
 }
 
 /** A fresh access token (and the rotated refresh token) for a record. */
-export async function refresh(tokenEndpoint: string, clientId: string, refreshToken: string, fetchImpl: typeof fetch = fetch.bind(globalThis)): Promise<TokenResponse> {
+export async function refresh(tokenEndpoint: string, clientId: string, refreshToken: string, fetchImpl: typeof fetch = fetch.bind(globalThis), issuer?: string): Promise<TokenResponse> {
+  let expected = issuer;
+  if (!expected) {
+    try { expected = new URL(tokenEndpoint).origin; } catch { expected = ""; }
+  }
+  if (!expected || !onOrigin(tokenEndpoint, expected)) throw new Error("The token address isn't on the Parachute's own site.");
   const res = await fetchImpl(tokenEndpoint, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId }).toString(),
   });
@@ -414,7 +435,7 @@ export async function revoke(rec: { issuer: string; clientId: string; refreshTok
   if (!rec.refreshToken || !onOrigin(rec.revocationEndpoint, rec.issuer)) return;
   try {
     // keepalive: a revoke made as the page moves on (the sign-in's next step) still reaches the hub
-    await fetchImpl(rec.revocationEndpoint, { method: "POST", keepalive: true, signal: AbortSignal.timeout(5000), headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    await fetchImpl(rec.revocationEndpoint, { method: "POST", redirect: "error", keepalive: true, signal: AbortSignal.timeout(5000), headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: rec.refreshToken, token_type_hint: "refresh_token", client_id: rec.clientId }).toString() });
   } catch { /* offline or refused: the local record still goes */ }
 }

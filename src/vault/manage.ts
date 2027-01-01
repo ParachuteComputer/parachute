@@ -40,7 +40,7 @@ function end(h: Held): void {
   for (const [token, hint] of [[h.refresh, "refresh_token"], [h.access, "access_token"]] as const) {
     if (!token) continue;
     try {
-      void fetch(h.revocationEndpoint, { method: "POST", keepalive: true, headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      void fetch(h.revocationEndpoint, { method: "POST", redirect: "error", keepalive: true, headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ token, token_type_hint: hint, client_id: h.clientId }).toString() }).catch(() => {});
     } catch { /* offline: it runs out by itself within the hub's 15 minutes */ }
   }
@@ -121,7 +121,7 @@ export function hubLists(rec: Where): Promise<boolean> {
   const hub = originOf(rec.issuer);
   let p = lists.get(hub);
   if (!p) {
-    p = fetch(`${hub}/account/vaults/${encodeURIComponent(rec.vault)}/statements`, { cache: "no-store", signal: AbortSignal.timeout(4000) })
+    p = fetch(`${hub}/account/vaults/${encodeURIComponent(rec.vault)}/statements`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(4000) })
       .then((r) => r.status === 401, (e: unknown) => {
         // too slow to say: not "no list" (Sharing shows the error, with Retry), and asked again at once next time
         if ((e as { name?: string })?.name === "TimeoutError") { lists.delete(hub); throw new Error("Your Parachute didn't answer in time."); }
@@ -146,6 +146,7 @@ async function call<T>(rec: Where, applet: string, method: string, path: string,
   const res = await fetch(`${originOf(rec.issuer)}${path}`, {
     method,
     cache: "no-store",
+    redirect: "error",
     headers: { authorization: `Bearer ${h.access}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -217,6 +218,7 @@ export async function readWorkingRules(rec: VaultRecord, fetchImpl: typeof fetch
   const ask = (token: string | undefined) => f(`${vaultUrlNow(rec)}/api/skills`, {
     method: "GET",
     cache: "no-store",
+    redirect: "error",
     headers: { Authorization: `Bearer ${token ?? ""}` },
   });
   let res = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
@@ -284,6 +286,7 @@ export async function promoteWorkingRule(
   const res = await fetchImpl(`${vaultUrlNow(rec)}/api/${door}/${encodeURIComponent(opts.id)}`, {
     method: "PATCH",
     cache: "no-store",
+    redirect: "error",
     headers: { authorization: `Bearer ${h.access}`, "content-type": "application/json" },
     body: JSON.stringify(payload),
   });

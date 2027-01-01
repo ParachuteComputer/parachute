@@ -1170,7 +1170,7 @@ pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slot
                 Err(e) => return Err(e),
             }
         } else if !tokens.is_empty() || !slots.is_empty() || !subjects.is_empty() {
-            let mut all: BTreeMap<String, String> = read_json(&tokens_path);
+            let mut all: BTreeMap<String, String> = read_json_checked(&tokens_path)?;
             let mut changed = false;
             for slot in tokens.iter().map(|(subject, id, url)| token_slot(subject, id, url)).chain(slots.iter().cloned()) {
                 if all.remove(&slot).is_some() {
@@ -1257,8 +1257,24 @@ pub struct LogLine {
 
 // ── files in the app's data directory ──
 
+/// Read a JSON file strictly: a missing or whitespace-only file returns `T::default()`, while I/O errors
+/// (other than NotFound) and JSON parse failures return an error so callers never overwrite a corrupt or
+/// unreadable file with an empty default.
+pub(crate) fn read_json_checked<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> std::io::Result<T> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(e),
+    };
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(&bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// Best-effort JSON read for non-secret files and tests. Token and credential callers must use [`read_json_checked`].
 pub(crate) fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    read_json_checked(path).unwrap_or_default()
 }
 
 /// Write whole, so a crash leaves the old file or the new one (saved.rs `synced_write`).
@@ -2077,7 +2093,7 @@ impl Broker {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.dir.join(TOKENS_FILE);
-        let mut all: BTreeMap<String, String> = read_json(&path);
+        let mut all: BTreeMap<String, String> = read_json_checked(&path).map_err(|_| no("storage", "The saved tokens couldn't be read."))?;
         let kept = sealed.is_some();
         match sealed {
             Some(v) => all.insert(slot.clone(), v),
@@ -2098,20 +2114,20 @@ impl Broker {
     /// How the token for an applet's `token` service is kept here, if one is.
     pub fn token_kept(&self, subject: &str, service: &Value) -> Result<Option<Kept>, Refusal> {
         let s = Self::token_service(subject, service)?;
-        Ok(self.kept(subject, &s))
+        self.kept(subject, &s)
     }
 
     /// The same for a session's service (`None` too for one that isn't a `token` service).
     pub fn token_kept_for(&self, session: &str, service: &str) -> Result<Option<Kept>, Refusal> {
         let call = self.call(session, service)?;
-        Ok(self.kept(&call.subject, &call.service))
+        self.kept(&call.subject, &call.service)
     }
 
-    fn kept(&self, subject: &str, s: &Service) -> Option<Kept> {
+    fn kept(&self, subject: &str, s: &Service) -> Result<Option<Kept>, Refusal> {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let all: BTreeMap<String, String> = read_json(&self.dir.join(TOKENS_FILE));
-        all.get(&token_slot(subject, &s.id, &s.url)).map(|v| if v.starts_with(DEVICE_SEALED) { Kept::Device } else { Kept::Key })
+        let all: BTreeMap<String, String> = read_json_checked(&self.dir.join(TOKENS_FILE)).map_err(|_| no("storage", "The saved tokens couldn't be read."))?;
+        Ok(all.get(&token_slot(subject, &s.id, &s.url)).map(|v| if v.starts_with(DEVICE_SEALED) { Kept::Device } else { Kept::Key }))
     }
 
     /// Is a token kept for this applet's service that opens here? (One sealed with the person's key opens only with it,
@@ -2129,7 +2145,7 @@ impl Broker {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.dir.join(TOKENS_FILE);
-        let mut all: BTreeMap<String, String> = read_json(&path);
+        let mut all: BTreeMap<String, String> = read_json_checked(&path).map_err(|_| no("storage", "The saved tokens couldn't be read."))?;
         let slot = token_slot(subject, &s.id, &s.url);
         let Some(sealed) = all.get(&slot) else { return Ok(None) };
         if sealed.starts_with(DEVICE_SEALED) {
@@ -3486,5 +3502,22 @@ mod tests {
         let mut names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         assert_eq!(names, ["a.json", "b.json"]);
+    }
+
+    #[test]
+    fn corrupt_service_tokens_file_errors_and_stays_untouched() {
+        let d = dir("tokens-corrupt");
+        let path = d.join(TOKENS_FILE);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(&path, b"{not valid json").unwrap();
+        let b = Broker::new(d.clone()).unwrap();
+        b.hold_token_secret(TokenSecret::new([2; 32]));
+        let k = Keys::generate();
+        assert_eq!(code(b.token_set("applet-a", &matrix(), Some("syt_secret"))), "storage");
+        assert_eq!(code(b.token_kept("applet-a", &matrix())), "storage");
+        assert_eq!(code(b.token_has(&k, "applet-a", &matrix())), "storage");
+        assert_eq!(code(b.oauth_any("applet-a")), "storage");
+        assert!(forget_hub_services(&d, &[("applet-a".into(), "matrix".into(), URL.into())], &[], &[], &[], false).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{not valid json");
     }
 }

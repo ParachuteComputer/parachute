@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { beginSignIn, cloudClientName, cloudOwnName, SHELL_RETURN, completeSignIn, PendingApprovalError, type Begin, type Pending } from "./oauth";
+import { beginSignIn, cloudClientName, cloudOwnName, SHELL_RETURN, completeSignIn, PendingApprovalError, refresh, revoke, type Begin, type Pending } from "./oauth";
 import { forgetHosted, readHosted } from "./hosted";
 
 const PENDING = "parachute.oauth.pending.v1";
@@ -11,6 +11,7 @@ const hub = (status: number, body: unknown) => (async () => new Response(JSON.st
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   // the device the app runs on names its registration on Cloud (cloudClientName): one fixed here, so the tests read the
   // same on any machine (jsdom's own user agent names the host's platform)
   Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36", configurable: true });
@@ -20,88 +21,120 @@ const jwt = (aud: string) => `x.${btoa(JSON.stringify({ aud })).replace(/=+$/, "
 
 describe("completeSignIn", () => {
   it("refuses a state that isn't the flow's, before any call to the hub, and leaves the real flow waiting", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     let called = 0;
     const counting = (async () => { called++; return new Response("{}"); }) as unknown as typeof fetch;
     await expect(completeSignIn("code", "other", counting)).rejects.toThrow(/doesn't match/);
     expect(called).toBe(0);
-    expect(localStorage.getItem(PENDING)).not.toBeNull();
+    expect(sessionStorage.getItem(PENDING)).not.toBeNull();
+  });
+  it("keeps pending PKCE verifier and state in sessionStorage only and ignores legacy localStorage entries", async () => {
+    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    let called = 0;
+    const counting = (async () => { called++; return new Response("{}"); }) as unknown as typeof fetch;
+    await expect(completeSignIn("code", "s1", counting)).rejects.toThrow(/expired or was already used/);
+    expect(called).toBe(0);
+    expect(localStorage.getItem(PENDING)).toBeNull();
+    const reg: string[] = [];
+    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    await beginSignIn(begin({ vault: "recipes", level: "read" }), discovery(META, reg));
+    expect(sessionStorage.getItem(PENDING)).not.toBeNull();
+    expect(localStorage.getItem(PENDING)).toBeNull();
+  });
+  it("disables redirects on token exchange, refresh, and revoke, and re-checks tokenEndpoint origin", async () => {
+    const seen: { url: string; redirect?: RequestRedirect }[] = [];
+    const spy = (async (u: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({ url: String(u), redirect: init?.redirect });
+      return new Response(JSON.stringify({ access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
+    }) as unknown as typeof fetch;
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
+    await completeSignIn("code", "s1", spy);
+    await refresh("https://hub.example/oauth/token", "c1", "r1", spy, "https://hub.example");
+    await revoke({ issuer: "https://hub.example", clientId: "c1", refreshToken: "r1", revocationEndpoint: "https://hub.example/oauth/revoke" }, spy);
+    expect(seen.map((s) => s.redirect)).toEqual(["error", "error", "error"]);
+
+    seen.length = 0;
+    await expect(refresh("https://evil.example/oauth/token", "c1", "r1", spy, "https://hub.example")).rejects.toThrow(/own site/);
+    await expect(refresh("http://hub.example/oauth/token", "c1", "r1", spy)).rejects.toThrow(/own site/);
+    sessionStorage.setItem(PENDING, JSON.stringify(pending({ tokenEndpoint: "https://evil.example/oauth/token" })));
+    await expect(completeSignIn("code", "s1", spy)).rejects.toThrow(/own site/);
+    expect(seen).toEqual([]);
   });
   it("where the hub says who sent each return (RFC 9207), a code that comes back without that hub's issuer is refused before it goes anywhere", async () => {
     let called = 0;
     const counting = (async () => { called++; return new Response(JSON.stringify({ access_token: "t", scope: "vault:recipes:read" })); }) as unknown as typeof fetch;
     for (const iss of [null, "https://evil.example", "https://hub.example.evil"]) {
-      localStorage.setItem(PENDING, JSON.stringify(pending({ iss: true })));
+      sessionStorage.setItem(PENDING, JSON.stringify(pending({ iss: true })));
       await expect(completeSignIn("code", "s1", counting, iss)).rejects.toThrow(/came back from somewhere other than the Parachute/);
     }
     expect(called).toBe(0);
-    localStorage.setItem(PENDING, JSON.stringify(pending({ iss: true })));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending({ iss: true })));
     await completeSignIn("code", "s1", counting, "https://hub.example");
     expect(called).toBe(1);
   });
   it("a return that names another issuer is refused even where the hub never said it names one (a stranger's hub that sent the person on)", async () => {
     let called = 0;
     const counting = (async () => { called++; return new Response(JSON.stringify({ access_token: "t", scope: "vault:recipes:read" })); }) as unknown as typeof fetch;
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     await expect(completeSignIn("code", "s1", counting, "https://cloud.parachute.computer")).rejects.toThrow(/came back from somewhere other than the Parachute/);
     expect(called).toBe(0);
     // none named, from a hub that never said it would: as before
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     await completeSignIn("code", "s1", counting, null);
     expect(called).toBe(1);
   });
   it("refuses a second use of the same flow", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     await completeSignIn("code", "s1", hub(200, { access_token: "t", vault: "recipes", scope: "vault:recipes:read" }));
     await expect(completeSignIn("code", "s1", hub(200, { access_token: "t", vault: "recipes" }))).rejects.toThrow(/expired or was already used/);
   });
   it("refuses a flow older than half an hour", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(pending({ startedAt: Date.now() - 31 * 60_000 })));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending({ startedAt: Date.now() - 31 * 60_000 })));
     await expect(completeSignIn("code", "s1", hub(200, { access_token: "t", vault: "recipes" }))).rejects.toThrow(/expired/);
   });
   it("refuses an account-wide token for a vault step: it can't read the vault", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     await expect(completeSignIn("code", "s1", hub(200, { access_token: "t", scope: "account:self:vaults" }))).rejects.toThrow(/didn't give this app the recipes vault/);
   });
   it("refuses a token for another vault than the one asked for", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     await expect(completeSignIn("code", "s1", hub(200, { access_token: "t", scope: "vault:secret:read vault:secret:write" }))).rejects.toThrow(/didn't give this app the recipes vault/);
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     await expect(completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.secret"), scope: "vault:recipes:read" }))).rejects.toThrow(/wasn't asked for/);
   });
   it("refuses more than was asked (extra access ticked on the hub's page): the app holds only what it asked for", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     await expect(completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read vault:recipes:admin" }))).rejects.toThrow(/more access than this app asked for/);
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     await expect(completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read vault:recipes:write" }))).rejects.toThrow(/more access than this app asked for/);
   });
   it("says what the hub gave of the vault: read where read was asked, read where it capped a write ask", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     const r = await completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
     expect([r.vault, r.level]).toEqual(["recipes", "read"]);
-    localStorage.setItem(PENDING, JSON.stringify(pending({ level: "write", why: "allow" })));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending({ level: "write", why: "allow" })));
     expect((await completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }))).level).toBe("read");
-    localStorage.setItem(PENDING, JSON.stringify(pending({ level: "write", why: "allow" })));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending({ level: "write", why: "allow" })));
     expect((await completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read vault:recipes:write" }))).level).toBe("write");
   });
   it("the listing step wants a token that may list the person's vaults", async () => {
     const list = () => pending({ step: "list", vault: undefined, level: undefined });
-    localStorage.setItem(PENDING, JSON.stringify(list()));
+    sessionStorage.setItem(PENDING, JSON.stringify(list()));
     await expect(completeSignIn("code", "s1", hub(200, { access_token: "t", scope: "vault:recipes:read" }))).rejects.toThrow(/see which vaults are yours/);
-    localStorage.setItem(PENDING, JSON.stringify(list()));
+    sessionStorage.setItem(PENDING, JSON.stringify(list()));
     expect((await completeSignIn("code", "s1", hub(200, { access_token: "t", scope: "account:self:vaults" }))).vault).toBeNull();
     // core 0.9 grants it per vault
-    localStorage.setItem(PENDING, JSON.stringify(list()));
+    sessionStorage.setItem(PENDING, JSON.stringify(list()));
     expect((await completeSignIn("code", "s1", hub(200, { access_token: "t", scope: "account:self:vaults:garden:read account:self:vaults:kitchen:read" }))).vault).toBeNull();
   });
   it("says the hub wants the app approved, with the hub's own approve address", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     const e = await completeSignIn("code", "s1", hub(400, { error: "invalid_client", approve_url: "https://hub.example/admin/approve-client/c1" })).catch((x) => x);
     expect(e).toBeInstanceOf(PendingApprovalError);
     expect((e as PendingApprovalError).approveUrl).toBe("https://hub.example/admin/approve-client/c1");
   });
   it("never offers a non-web approve address", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(pending()));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending()));
     const e = await completeSignIn("code", "s1", hub(400, { error: "invalid_client", approve_url: "javascript:alert(1)" })).catch((x) => x);
     expect(e).not.toBeInstanceOf(PendingApprovalError);
   });
@@ -128,11 +161,12 @@ describe("beginSignIn", () => {
     expect(read.searchParams.get("vault")).toBe("recipes");
     expect(read.searchParams.get("code_challenge_method")).toBe("S256");
     expect(read.searchParams.get("client_id")).toBe("client-1");
-    localStorage.removeItem(PENDING);
+    sessionStorage.removeItem(PENDING);
+    sessionStorage.removeItem(PENDING);
     const write = new URL(await beginSignIn(begin({ vault: "journal", level: "write", why: "allow" }), discovery(META, reg)));
     expect(write.searchParams.get("scope")).toBe("vault:journal:read vault:journal:write");
     // the first flow came back: the listing uses the same registration
-    localStorage.removeItem(PENDING);
+    sessionStorage.removeItem(PENDING);
     const list = new URL(await beginSignIn(begin({ step: "list" }), discovery(META, reg)));
     expect(list.searchParams.get("scope")).toBe("account:vaults");
     expect(list.searchParams.get("vault")).toBeNull();
@@ -263,7 +297,7 @@ describe("beginSignIn", () => {
   it("a hub that refused the reserved id gets a registration on the next sign-in", async () => {
     const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", door: "cloud" as const, appClientId: "parachute-app" };
     const meta = { ...META, issuer: "https://cloud.example", authorization_endpoint: "https://cloud.example/oauth/authorize", token_endpoint: "https://cloud.example/oauth/token", registration_endpoint: "https://cloud.example/oauth/register", authorization_response_iss_parameter_supported: true } as unknown as Record<string, string>;
-    localStorage.setItem(PENDING, JSON.stringify(pending({ parachute: cloud, issuer: "https://cloud.example", clientId: "parachute-app", reserved: true, iss: true })));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending({ parachute: cloud, issuer: "https://cloud.example", clientId: "parachute-app", reserved: true, iss: true })));
     await expect(completeSignIn("code", "s1", hub(401, { error: "invalid_client" }), "https://cloud.example")).rejects.toThrow(/refused/);
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     try {
@@ -274,7 +308,7 @@ describe("beginSignIn", () => {
   });
   it("refuses a hub that names another issuer", async () => {
     await expect(beginSignIn(begin({ vault: "notes" }, "https://a.example"), discovery({ ...META, issuer: "https://b.example" }, []))).rejects.toThrow(/calls itself/);
-    expect(localStorage.getItem(PENDING)).toBeNull();
+    expect(sessionStorage.getItem(PENDING)).toBeNull();
   });
   it("refuses sign-in addresses off the hub's origin", async () => {
     await expect(beginSignIn(begin({ vault: "notes" }), discovery({ ...META, token_endpoint: "https://evil.example/token" }, []))).rejects.toThrow(/aren't on the same site/);
@@ -309,14 +343,14 @@ describe("completeSignIn, managing who reaches a vault (T-476)", () => {
     return { f, ended };
   };
   it("takes that vault's admin, and only that", async () => {
-    localStorage.setItem(PENDING, JSON.stringify(manage()));
+    sessionStorage.setItem(PENDING, JSON.stringify(manage()));
     const { f } = hubWith({ access_token: jwt("vault.recipes"), refresh_token: "r", scope: "vault:recipes:admin" });
     const r = await completeSignIn("code", "s1", f);
     expect([r.vault, r.level, r.pending.applet]).toEqual(["recipes", null, "home:vault"]);
   });
   it("refuses, and ends at the hub, a token without the admin, with anything else, or for another vault", async () => {
     for (const [scope, aud] of [["vault:recipes:read vault:recipes:write", "vault.recipes"], ["vault:recipes:admin vault:other:read", "vault.recipes"], ["vault:recipes:admin account:self:vaults", "vault.recipes"], ["vault:recipes:admin", "vault.other"], ["vault:other:admin", "vault.other"]]) {
-      localStorage.setItem(PENDING, JSON.stringify(manage()));
+      sessionStorage.setItem(PENDING, JSON.stringify(manage()));
       const { f, ended } = hubWith({ access_token: jwt(aud), refresh_token: "r-ended", scope });
       // the end goes out on the app's own fetch
       vi.stubGlobal("fetch", f);

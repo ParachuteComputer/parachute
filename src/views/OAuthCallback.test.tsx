@@ -25,7 +25,7 @@ describe("the sign-in's return page", () => {
   it("reached again by Back, after its sign-in finished here: into the app, not a dead page", async () => {
     saveVault({ issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "t", scope: "", addedAt: "" });
     // the sign-in this tab started (as beginSignIn leaves it), and the hub's token address, which refuses its code
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({ parachute: { hub: "https://hub.example", issuer: "https://hub.example", accountMcp: "https://hub.example/account/mcp", vaultTemplate: "https://hub.example/vault/{name}" },
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({ parachute: { hub: "https://hub.example", issuer: "https://hub.example", accountMcp: "https://hub.example/account/mcp", vaultTemplate: "https://hub.example/vault/{name}" },
       step: "open", vault: "home", level: "read", why: "signin", how: "page", issuer: "https://hub.example", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", codeVerifier: "v", state: "s1", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now() }));
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: { "content-type": "application/json" } }));
     // the first visit takes the return (whatever came of it)
@@ -50,7 +50,7 @@ describe("the sign-in's return page", () => {
     expect(denied).not.toMatch(/\bhub\b|access_denied/i);
     cleanup();
 
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({ parachute: { hub: "https://hub.example", issuer: "https://hub.example", accountMcp: "https://hub.example/account/mcp", vaultTemplate: "https://hub.example/vault/{name}" },
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({ parachute: { hub: "https://hub.example", issuer: "https://hub.example", accountMcp: "https://hub.example/account/mcp", vaultTemplate: "https://hub.example/vault/{name}" },
       step: "open", vault: "home", level: "read", why: "signin", how: "page", issuer: "https://hub.example", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", codeVerifier: "v", state: "s2", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now() }));
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: { "content-type": "application/json" } }));
     app("/oauth/callback?code=c2&state=s2");
@@ -61,7 +61,7 @@ describe("the sign-in's return page", () => {
 
   it("maps error=invalid_scope on Parachute Cloud in the installed app to a clear browser handoff message (P0-2)", async () => {
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: { hub: "https://cloud.parachute.computer", issuer: "https://cloud.parachute.computer", accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
       step: "open", vault: "recipes", level: "read", why: "open", how: "page",
       issuer: "https://cloud.parachute.computer", tokenEndpoint: "https://cloud.parachute.computer/oauth/token",
@@ -73,7 +73,7 @@ describe("the sign-in's return page", () => {
     expect(screen.getByRole("button", { name: "Open Parachute Cloud" })).toBeTruthy();
     cleanup();
 
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: { hub: "https://box.example", issuer: "https://box.example", accountMcp: "https://box.example/account/mcp", vaultTemplate: "https://box.example/vault/{name}" },
       step: "open", vault: "notes", level: "read", why: "open", how: "page",
       issuer: "https://box.example", tokenEndpoint: "https://box.example/oauth/token",
@@ -86,7 +86,7 @@ describe("the sign-in's return page", () => {
 
     // in a browser, the browser is already where it opens: no handoff words
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: { hub: "https://cloud.parachute.computer", issuer: "https://cloud.parachute.computer", accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
       step: "open", vault: "recipes", level: "read", why: "open", how: "page",
       issuer: "https://cloud.parachute.computer", tokenEndpoint: "https://cloud.parachute.computer/oauth/token",
@@ -99,7 +99,7 @@ describe("the sign-in's return page", () => {
 
   it("offers an Open Parachute Cloud button when finishStep hands off to the browser in the installed app", async () => {
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: { hub: "https://cloud.parachute.computer", issuer: "https://cloud.parachute.computer", accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
       step: "list", why: "signin", whose: "mine", how: "page",
       issuer: "https://cloud.parachute.computer", tokenEndpoint: "https://cloud.parachute.computer/oauth/token",
@@ -123,7 +123,7 @@ describe("the sign-in's return page", () => {
 
   it("offers an Open Parachute Cloud button when a signed-in Cloud account has no vault yet in the installed app", async () => {
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: { hub: "https://cloud.parachute.computer", issuer: "https://cloud.parachute.computer", accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
       step: "list", why: "signin", whose: "mine", how: "page",
       issuer: "https://cloud.parachute.computer", tokenEndpoint: "https://cloud.parachute.computer/oauth/token",
@@ -149,7 +149,7 @@ describe("the sign-in's return page", () => {
     const opened: unknown[] = [];
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke: async (cmd: string, args: unknown) => { opened.push([cmd, args]); } };
     const at = "https://id.example";
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: { hub: at, issuer: at, accountMcp: "https://notes.example/account/mcp", vaultTemplate: `${at}/vault/{name}`, door },
       step: "list", why: "signin", whose: "mine", how: "page", issuer: at, tokenEndpoint: `${at}/oauth/token`,
       clientId: "c", codeVerifier: "v", state: "s-own", redirectUri: "http://127.0.0.1:47219/oauth/callback", startedAt: Date.now(),
@@ -169,7 +169,7 @@ describe("the sign-in's return page", () => {
       : String(input).endsWith("/oauth/token") ? json({ access_token: "tok", token_type: "Bearer", scope: "account:u1:vaults:*:read" })
       : String(input).endsWith("/account/mcp") ? json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ vaults: [] }) }] } }) : new Response(null, { status: 404 }));
     expect((await readHosted())?.cloud).toBe(true);
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: { hub: at, issuer: at, accountMcp: "https://notes.example/account/mcp", vaultTemplate: `${at}/vault/{name}`, door: "cloud" },
       step: "list", why: "signin", whose: "mine", how: "page", issuer: at, tokenEndpoint: `${at}/oauth/token`,
       clientId: "c", codeVerifier: "v", state: "s-web", redirectUri: `${at}/oauth/callback`, startedAt: Date.now(),
@@ -181,7 +181,7 @@ describe("the sign-in's return page", () => {
 
   it("shows the error when goTo rejects after finishStep returns a hub page", async () => {
     const at = "https://box.example";
-    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: { hub: at, issuer: at, accountMcp: `${at}/account/mcp`, vaultTemplate: `${at}/vault/{name}` },
       step: "list", why: "signin", whose: "mine", how: "page", issuer: at, tokenEndpoint: `${at}/oauth/token`,
       clientId: "c", codeVerifier: "v", state: "s-goto-fail", redirectUri: `${window.location.origin}/oauth/callback`, startedAt: Date.now(),

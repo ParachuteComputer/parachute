@@ -491,4 +491,23 @@ describe("enable, detail update, test, disable, sync, and sign-out flows", () =>
     expect(hubsKept()).toEqual([]);
     expect(activeSub.unsubscribed).toBe(true);
   });
+
+  it("defaultHubFetch disables redirects when sending the vault bearer token", async () => {
+    const redirects: (RequestRedirect | undefined)[] = [];
+    const fetchSpy = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      redirects.push(init?.redirect);
+      return Response.json({ status: "sent" });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const storage = makeMemStorage();
+      localStorage.setItem("parachute.whose.v1", JSON.stringify({ whose: { [`${issuer} kitchen`]: "mine" }, ask: [] }));
+      keepHubs([{ origin: issuer, id: "dev1", endpoint: "https://push.browser.example/sub/1", hash: "h", at: 1 }], storage);
+      const outcome = await sendWebPushTest(issuer, { vaults: () => [myVault], storage });
+      expect(outcome).toEqual({ status: "sent", http: 200 });
+      expect(redirects).toEqual(["error"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

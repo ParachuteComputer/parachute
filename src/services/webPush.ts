@@ -83,6 +83,7 @@ const defaultHubFetch: HubFetch = (rec, path, init) =>
   withCurrentToken(rec.key, fetch)(`${originOf(rec.issuer)}${path}`, {
     method: init?.method ?? "GET",
     cache: "no-store",
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${findVault(rec.key)?.accessToken ?? rec.accessToken}`,
       ...(init?.body !== undefined ? { "content-type": "application/json" } : {}),
