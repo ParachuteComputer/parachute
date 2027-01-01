@@ -1272,8 +1272,9 @@ export default function AppletScreen() {
   // kept running while hidden (shell/kept.tsx) only while it runs the person's own code, with nothing from another vault
   // (no imports from one, no embeds), and no note handed to it
   // (nor one stopped for trying to leave: coming back to it opens it again)
-  // which frame is stopped: its code, and the person's Reload; not the vaults it reaches, which change with no tap here
-  const stopKey = `${opening}|applet|${keys?.html ?? ""}:${frameRun}`;
+  // which frame is stopped: its code; not its run (a sign-in that ends starts another) nor the vaults it reaches, which
+  // change with no tap here
+  const stopKey = `${opening}|applet|${keys?.html ?? ""}`;
   const stoppedFrame = useStopped(stopKey);
   const keepable = !stoppedFrame && granted && started && !!page && !handed && !sized && !!rec && isMine(rec) && loaded.state === "ok" && loaded.imports.every((i) => i.own && i.whose === "mine");
   useEffect(() => { kept.keepable(keepable); }, [keepable]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1683,7 +1684,7 @@ export default function AppletScreen() {
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {crash && crash.hash === keys.html && <CrashLine name={name} report={crash} copied={crashCopied}
       onCopy={() => void copyCrash(name, crash).then((ok) => { if (crashRef.current !== crash) return; setCrashCopied(ok); if (!ok) toast("It couldn't be copied here.", { error: true }); })}
-      onReload={tap(() => { signInLater.current.clear(); setCrash(null); setCrashCopied(false); setFrameRun((n) => n + 1); })}
+      onReload={tap(() => { signInLater.current.clear(); setCrash(null); setCrashCopied(false); forgetStops(stopKey); setFrameRun((n) => n + 1); })}
       onRevoke={official ? null : tap(() => { setCrash(null); revoke(); })} />}
     {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
