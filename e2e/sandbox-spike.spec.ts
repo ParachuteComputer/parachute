@@ -4,7 +4,7 @@
 import { createServer, type Server } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 const SANDBOX_DIR = join(import.meta.dirname, "..", "sandbox");
 const SANDBOX_HTML = readFileSync(join(SANDBOX_DIR, "sandbox.html"));
