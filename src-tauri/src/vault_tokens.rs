@@ -136,7 +136,11 @@ pub async fn vault_tokens_drop<R: Runtime>(app: AppHandle<R>, state: State<'_, V
     let _one = state.one.lock().await;
     let mut kept = read(&app, &state, false).await?;
     kept.remove(&slot);
-    write(&app, &kept).await
+    write(&app, &kept).await?;
+    if kept.is_empty() {
+        set_problem(&state, None);
+    }
+    Ok(())
 }
 
 /// How long a quit waits for the key store.
@@ -305,6 +309,7 @@ mod tests {
         assert!(vault_tokens_problem(app.state()).is_some());
         vault_tokens_drop(h.clone(), app.state(), "https://a.example home".into()).await.unwrap();
         assert_eq!(memory::get(memory::id(&h), Which::VaultTokens), None, "drop clears an unreadable dead entry");
+        assert!(vault_tokens_problem(app.state()).is_none(), "dropping the last unreadable entry clears the problem notice");
         memory::set_unreadable(memory::id(&h), Which::VaultTokens, false);
         vault_tokens_put(h.clone(), app.state(), one("https://c.example home", "c1")).await.unwrap();
         assert_eq!(get(&app).await["https://c.example home"].access_token, "c1");

@@ -58,7 +58,7 @@ export default function OAuthCallback() {
     const from = listVaults().length ? pending?.back ?? null : null;
     setBack(from);
     if (denied) {
-      dropPending();
+      if (pending) dropPending(state);
       if (denied === "invalid_scope" && cloud && inShell()) {
         setCloudBrowser(cloudUrl);
         setError("Parachute Cloud opens a vault shared with you in the browser for now.");

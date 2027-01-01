@@ -867,6 +867,7 @@ impl Broker {
         });
         match before {
             Ok(Some(old)) => {
+                services::clear_tokens_problem(&self.dir.join(TOKENS_FILE));
                 self.noted(&subject, Some(&slot), None);
                 // the sign-in this one replaces ends at the server too
                 let left = match old {
@@ -917,9 +918,13 @@ impl Broker {
             return Err(no("unreachable", format!("{at} didn't renew the sign-in ({}). Try again in a moment.", r.status)));
         }
         let Some(t) = read_tokens(&r.json, &h.scope, h.dpop.is_some(), h.dpop_bound) else {
+            let (refresh, access) = unkept_tokens(&r.json);
+            let is_bearer = r.json["token_type"].as_str().is_some_and(|k| k.eq_ignore_ascii_case("Bearer"));
+            if h.dpop_bound && is_bearer && refresh.is_none() {
+                return Err(no("bad_server", format!("{at} didn't return a DPoP token when renewing. Try again later.")));
+            }
             // the old refresh token may be used up by now, and this answer can't be kept; end the refused tokens too
             self.oauth_swap(slot, &sealed, None)?;
-            let (refresh, access) = unkept_tokens(&r.json);
             let key = h.key().ok().flatten();
             self.oauth_end_raw(h.revoke_url.as_deref(), &h.hubs, &h.client, key.as_ref(), refresh.as_deref().map(String::as_str), access.as_deref().map(String::as_str)).await;
             return Err(again(issuer));
@@ -1316,7 +1321,11 @@ mod tests {
                     let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
                     let (status, resp) = if first.starts_with("POST /token ") {
                         let kind = *mode_srv.lock().unwrap();
-                        ("200 OK", json!({ "access_token": format!("acc-{kind}"), "refresh_token": format!("ref-{kind}"), "token_type": kind, "expires_in": 1 }).to_string())
+                        if kind == "Bearer-no-refresh" {
+                            ("200 OK", json!({ "access_token": "acc-Bearer-no-ref", "token_type": "Bearer", "expires_in": 1 }).to_string())
+                        } else {
+                            ("200 OK", json!({ "access_token": format!("acc-{kind}"), "refresh_token": format!("ref-{kind}"), "token_type": kind, "expires_in": 1 }).to_string())
+                        }
                     } else if first.starts_with("POST /revoke ") {
                         if let Some((_, tok)) = url::form_urlencoded::parse(body.as_bytes()).find(|(k, _)| k == "token") {
                             rev_srv.lock().unwrap().push(tok.into_owned());
@@ -1367,7 +1376,14 @@ mod tests {
         assert!(r2.dpop_bound);
         assert_eq!(r2.access, "acc-DPoP");
 
-        // 3. Once DPoP-bound, a Bearer downgrade is refused, cleared, and its new tokens are revoked.
+        // 3. Once DPoP-bound, a Bearer renewal without a replacement refresh token keeps the existing sign-in and revokes nothing.
+        *mode.lock().unwrap() = "Bearer-no-refresh";
+        let err_keep = broker.oauth_live("applet-legacy", slot, &origin, &HashSet::new(), Some("acc-DPoP")).await.err().unwrap();
+        assert_eq!(err_keep.code, "bad_server");
+        assert!(broker.oauth_sealed(slot).unwrap().is_some(), "existing DPoP sign-in must stay saved");
+        assert!(revoked.lock().unwrap().is_empty(), "nothing revoked when renewal returned Bearer without refresh_token");
+
+        // 4. Once DPoP-bound, a Bearer downgrade with a replacement refresh token is refused, cleared, and its new tokens are revoked.
         *mode.lock().unwrap() = "Bearer";
         let err = broker.oauth_live("applet-legacy", slot, &origin, &HashSet::new(), Some("acc-DPoP")).await.err().unwrap();
         assert_eq!(err.code, "needs_sign_in");

@@ -153,8 +153,8 @@ pub(crate) const TOKENS_FILE: &str = "service-tokens.json";
 /// Held across every read, change and write of `service-tokens.json` (the broker's, and a vault's sign-out:
 /// [`forget_hub_services`]), so a token moved to the device secret can't write back one a sign-out just removed.
 pub(crate) static TOKENS_LOCK: Mutex<()> = Mutex::new(());
-/// Latest user-facing notice recorded when `service-tokens.json` was corrupt and moved aside.
-static TOKENS_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+/// Latest user-facing notice recorded when `service-tokens.json` was corrupt and moved aside, keyed by file path.
+static TOKENS_PROBLEM: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 pub(crate) const LOG_DIR: &str = "service-log";
 /// The posts each applet made on Techne (program.rs `CREATE_POST`), the only ones it may delete.
 pub(crate) const POSTS_DIR: &str = "techne-posts";
@@ -1164,15 +1164,19 @@ pub(crate) fn token_slot(subject: &str, id: &str, url: &str) -> String {
 pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slots: &[String], subjects: &[String], posts: &[String], last_on_device: bool) -> std::io::Result<()> {
     let tokens_path = dir.join(TOKENS_FILE);
     let tokens_held = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if tokens_path.exists() {
-        if last_on_device {
-            match std::fs::remove_file(&tokens_path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
-        } else if !tokens.is_empty() || !slots.is_empty() || !subjects.is_empty() {
-            let mut all: BTreeMap<String, String> = read_tokens_map(&tokens_path)?;
+    if last_on_device {
+        match std::fs::remove_file(&tokens_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        remove_corrupt_files(dir, TOKENS_FILE)?;
+        clear_tokens_problem(&tokens_path);
+    } else if !tokens.is_empty() || !slots.is_empty() || !subjects.is_empty() {
+        let mut had_problem = false;
+        if tokens_path.exists() {
+            let (mut all, problem) = read_tokens_map_with(&tokens_path)?;
+            had_problem = problem.is_some();
             let mut changed = false;
             for slot in tokens.iter().map(|(subject, id, url)| token_slot(subject, id, url)).chain(slots.iter().cloned()) {
                 if all.remove(&slot).is_some() {
@@ -1192,6 +1196,13 @@ pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slot
             } else if changed {
                 write_json(&tokens_path, &all)?;
             }
+        }
+        remove_corrupt_files(dir, TOKENS_FILE)?;
+        if had_problem {
+            record_tokens_problem(
+                &tokens_path,
+                "Saved service sign-ins couldn't be read and were cleared when signing out. Sign in again to restore them.".into(),
+            );
         }
     }
     drop(tokens_held);
@@ -1261,7 +1272,7 @@ pub struct LogLine {
 
 /// Move a corrupt token file aside as `<name>.corrupt-<ts>` (never deleting it silently).
 /// Callers must hold [`TOKENS_LOCK`].
-fn rename_corrupt(path: &Path) -> std::io::Result<std::path::PathBuf> {
+fn corrupt_aside_path(path: &Path) -> std::path::PathBuf {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -1274,27 +1285,104 @@ fn rename_corrupt(path: &Path) -> std::io::Result<std::path::PathBuf> {
         aside = parent.join(format!("{name}.corrupt-{ts}-{n}"));
         n += 1;
     }
-    std::fs::rename(path, &aside)?;
+    aside
+}
+
+fn sync_parent_dir(path: &Path) {
     #[cfg(unix)]
-    if let Ok(d) = std::fs::File::open(parent) {
+    if let Some(d) = path.parent().and_then(|p| std::fs::File::open(p).ok()) {
         let _ = d.sync_all();
     }
+}
+
+fn rename_corrupt(path: &Path) -> std::io::Result<std::path::PathBuf> {
+    let aside = corrupt_aside_path(path);
+    std::fs::rename(path, &aside)?;
+    sync_parent_dir(path);
     Ok(aside)
 }
 
-fn record_tokens_problem(msg: String) {
-    *TOKENS_PROBLEM.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg);
+/// Write `valid` entries to a synced temp file first, then rename the corrupt original aside to `*.corrupt-<ts>`,
+/// then atomically rename the temp file into `path`. A write or rename failure leaves `path` intact.
+fn replace_corrupt_keeping(path: &Path, valid: &BTreeMap<String, String>) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let bytes = serde_json::to_vec(valid).map_err(std::io::Error::other)?;
+    let (tmp, mut f) = crate::saved::temp_beside(path, || format!("{}-{}", crate::saved::run_word(), crate::saved::random_word()))?;
+    let wrote = f.write_all(&bytes).and_then(|()| f.sync_all());
+    drop(f);
+    if let Err(e) = wrote {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let aside = corrupt_aside_path(path);
+    if let Err(e) = std::fs::rename(path, &aside) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::rename(&aside, path);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    sync_parent_dir(path);
+    Ok(aside)
 }
 
-/// Latest notice recorded when `service-tokens.json` was corrupt and moved aside.
-pub fn tokens_problem() -> Option<String> {
-    TOKENS_PROBLEM.lock().unwrap_or_else(|e| e.into_inner()).clone()
+/// Delete any `<name>.corrupt-*` backups beside `service-tokens.json` on sign-out.
+/// Callers must hold [`TOKENS_LOCK`].
+fn remove_corrupt_files(dir: &Path, name: &str) -> std::io::Result<()> {
+    let prefix = format!("{name}.corrupt-");
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let mut first_err = None;
+    for entry in entries {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+                continue;
+            }
+        };
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with(&prefix)) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
+        }
+    }
+    match first_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+fn record_tokens_problem(path: &Path, msg: String) {
+    TOKENS_PROBLEM.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), msg);
+}
+
+pub(crate) fn clear_tokens_problem(path: &Path) {
+    TOKENS_PROBLEM.lock().unwrap_or_else(|e| e.into_inner()).remove(path);
+}
+
+/// Latest notice recorded when the token file at `path` was corrupt and moved aside.
+pub fn tokens_problem_for(path: &Path) -> Option<String> {
+    TOKENS_PROBLEM.lock().unwrap_or_else(|e| e.into_inner()).get(path).cloned()
 }
 
 /// Read `service-tokens.json` strictly on I/O errors while recovering from malformed JSON by moving the file aside
 /// as `*.corrupt-<ts>`, logging a warning, and returning the notice alongside the valid entries (callers hold
 /// [`TOKENS_LOCK`]). Non-object or unparseable files yield an empty map; object entries that aren't strings are
-/// skipped while valid sibling entries are written back.
+/// skipped while valid sibling entries are written to a synced temp file before the original is renamed aside.
 pub(crate) fn read_tokens_map_with(path: &Path) -> std::io::Result<(BTreeMap<String, String>, Option<String>)> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -1318,10 +1406,11 @@ pub(crate) fn read_tokens_map_with(path: &Path) -> std::io::Result<(BTreeMap<Str
             if bad == 0 {
                 return Ok((valid, None));
             }
-            let aside = rename_corrupt(path)?;
-            if !valid.is_empty() {
-                write_json(path, &valid)?;
-            }
+            let aside = if valid.is_empty() {
+                rename_corrupt(path)?
+            } else {
+                replace_corrupt_keeping(path, &valid)?
+            };
             let aside_name = aside.file_name().and_then(|n| n.to_str()).unwrap_or("service-tokens.json.corrupt");
             log::warn!(
                 "saved service tokens file had {bad} corrupt entr{} and was moved aside to {}; valid entries kept and corrupt entries treated as absent",
@@ -1354,7 +1443,7 @@ pub(crate) fn read_tokens_map_with(path: &Path) -> std::io::Result<(BTreeMap<Str
 pub(crate) fn read_tokens_map(path: &Path) -> std::io::Result<BTreeMap<String, String>> {
     let (map, problem) = read_tokens_map_with(path)?;
     if let Some(msg) = problem {
-        record_tokens_problem(msg);
+        record_tokens_problem(path, msg);
     }
     Ok(map)
 }
@@ -2203,6 +2292,7 @@ impl Broker {
         };
         write_json(&path, &all).map_err(|_| no("storage", "The token couldn't be kept."))?;
         if kept {
+            clear_tokens_problem(&path);
             self.noted(subject, Some(&slot), None);
         }
         Ok(())
@@ -2486,10 +2576,16 @@ pub async fn svc_token_has<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeySta
     broker.token_has(k.as_ref(), &subject, &service)
 }
 
-/// Notice for the UI when `service-tokens.json` was corrupt and moved aside as `*.corrupt-<ts>`.
+/// Read `service-tokens.json` if needed and return any notice for corrupt or unreadable saved service sign-ins.
 #[tauri::command]
-pub fn svc_tokens_problem() -> Option<String> {
-    tokens_problem()
+pub async fn svc_tokens_problem<R: Runtime>(app: AppHandle<R>) -> Option<String> {
+    let Ok(dir) = app.path().app_data_dir() else { return None };
+    let path = dir.join(TOKENS_FILE);
+    let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if read_tokens_map(&path).is_err() {
+        return Some("Saved service sign-ins couldn't be read.".into());
+    }
+    tokens_problem_for(&path)
 }
 
 #[tauri::command]
@@ -3638,12 +3734,13 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"{not valid json");
-        assert!(tokens_problem().is_some());
+        assert!(tokens_problem_for(&path).is_some());
         assert!(!b.token_has(&k, "applet-a", &matrix()).unwrap());
         assert!(!b.oauth_any("applet-a").unwrap());
-        // Signing in / saving a new token recovers cleanly and leaves the backup file untouched.
+        // Signing in / saving a new token recovers cleanly, clears the notice, and leaves the backup file untouched.
         b.token_set("applet-a", &matrix(), Some("syt_secret")).unwrap();
         assert!(b.token_has(&k, "applet-a", &matrix()).unwrap());
+        assert!(tokens_problem_for(&path).is_none(), "saving a new token clears the stale problem notice");
         assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"{not valid json");
 
         // Partially corrupt JSON object: valid sibling survives, corrupt entry is treated as absent, original moved aside.
@@ -3674,7 +3771,8 @@ mod tests {
         assert_eq!(backups2.len(), 1);
         assert_eq!(std::fs::read(backups2[0].path()).unwrap(), mixed_bytes);
 
-        // forget_hub_services (with last_on_device = false) moves corrupt file aside and still clears logs and posts.
+        // forget_hub_services (with last_on_device = false) removes the vault's data, deletes all *.corrupt-* backups,
+        // and still clears logs and posts without leaving a dangling notice naming a deleted backup.
         std::fs::write(&path, b"{truncated").unwrap();
         forget_hub_services(
             &d,
@@ -3693,7 +3791,25 @@ mod tests {
             .filter_map(|e| e.ok())
             .filter(|e| e.file_name().to_string_lossy().starts_with("service-tokens.json.corrupt-"))
             .collect();
-        assert_eq!(backups_after.len(), 2);
+        assert!(backups_after.is_empty(), "sign-out deletes corrupt backups: {backups_after:?}");
+        assert!(tokens_problem_for(&path).is_some_and(|m| m.contains("cleared when signing out") && !m.contains(".corrupt-")));
+
+        // Partial sign-out on d2 removes the *.corrupt-* backup while preserving the other vault's valid token.
+        forget_hub_services(&d2, &[], &[], &["applet-bad".into()], &[], false).unwrap();
+        let backups2_after: Vec<_> = std::fs::read_dir(&d2)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("service-tokens.json.corrupt-"))
+            .collect();
+        assert!(backups2_after.is_empty(), "partial sign-out deletes corrupt backups: {backups2_after:?}");
+        assert!(b2.token_has(&k, "applet-good", &matrix()).unwrap());
+
+        // last_on_device = true deletes leftover *.corrupt-* backups even when service-tokens.json is absent and clears the notice.
+        let leftover = d.join("service-tokens.json.corrupt-999");
+        std::fs::write(&leftover, b"secret").unwrap();
+        forget_hub_services(&d, &[], &[], &[], &[], true).unwrap();
+        assert!(!leftover.exists());
+        assert!(tokens_problem_for(&path).is_none());
 
         // Genuine non-InvalidData I/O errors still fail and leave the path untouched.
         let d3 = dir("tokens-io-err");

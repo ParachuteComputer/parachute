@@ -253,9 +253,10 @@ export async function startAddVault(hub: string, vault: string): Promise<string>
   const b = { parachute, step: "open" as const, vault, level: "read" as const, why: "open" as const, whose, ...(back ? { back } : {}) };
   if (keysHere()) {
     // through the hub's key door, as a sign-in with the key does; a key the hub refuses: the hub's own page
+    const authorize = await beginSignIn({ ...b, how: "key" });
     try {
-      return await keySignIn(h, await beginSignIn({ ...b, how: "key" }));
-    } catch { dropPending(); }
+      return await keySignIn(h, authorize);
+    } catch { dropPending(new URL(authorize).searchParams.get("state")); }
   }
   return beginSignIn({ ...b, how: "page" });
 }

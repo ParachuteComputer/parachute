@@ -1,7 +1,7 @@
 // The start of the app on a device whose key store holds its sign-ins (vault/store.ts): they are read before anything of
 // the app runs, so no part of it ever sees a vault without its sign-in. That is a moment, unless the key store asks the
 // person to unlock it (a Linux keyring) or can't be read: then this says so, in place of the app.
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { openTokens, vaultTokensProblem } from "../vault/store";
 
 /** Nothing is drawn before this: the usual start shows no flash of words. */
@@ -26,16 +26,17 @@ export function OpenSignIns({ children }: { children: ReactNode }) {
     return () => { on = false; clearTimeout(slow); };
   }, [tries]);
   if (at === "open") {
-    if (!problem) return children;
     return (
       <>
-        <div className="card" role="alert" style={{ margin: "0.75rem" }}>
-          <p className="error">{problem}</p>
-          <p className="row-buttons">
-            <button type="button" className="quiet-button" onClick={() => setProblem(null)}>Dismiss</button>
-          </p>
-        </div>
-        {children}
+        {problem && (
+          <div key="vault-tokens-problem" className="card" role="alert" style={{ margin: "0.75rem" }}>
+            <p className="error">{problem}</p>
+            <p className="row-buttons">
+              <button type="button" className="quiet-button" onClick={() => setProblem(null)}>Dismiss</button>
+            </p>
+          </div>
+        )}
+        <Fragment key="app-root">{children}</Fragment>
       </>
     );
   }

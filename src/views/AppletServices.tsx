@@ -15,8 +15,21 @@ function TokenFor({ subject, service }: { subject: string; service: Service }) {
   const [value, setValue] = useState("");
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
-  const checkProblem = (n: Awaited<ReturnType<typeof nativeNow>>) => n?.tokensProblem?.().then((p) => setNotice(p ?? null), () => {});
-  const read = () => nativeNow().then((n) => { void checkProblem(n); return n ? n.tokenHas(subject, service) : false; }).then(setHas, () => setHas(false));
+  const read = async () => {
+    try {
+      const n = await nativeNow();
+      if (!n) { setHas(false); setNotice(null); return; }
+      // Read the token file first so corruption is discovered and recorded before asking tokensProblem().
+      const ok = await n.tokenHas(subject, service);
+      setHas(ok);
+      const p = ok ? null : await n.tokensProblem?.().catch(() => null);
+      setNotice(p ?? null);
+    } catch {
+      setHas(false);
+      const n = await nativeNow().catch(() => null);
+      setNotice(await n?.tokensProblem?.().catch(() => null) ?? null);
+    }
+  };
   useEffect(() => { void read(); }, [subject, service.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const keep = async (token: string | null) => {
     setErr("");
@@ -45,10 +58,22 @@ function SignInFor({ subject, service }: { subject: string; service: HttpService
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const at = signInHost(service);
-  const read = () => nativeNow().then<boolean | "no app">((n) => {
-    void n?.tokensProblem?.().then((p) => { if (p) setSaid((cur) => cur ?? p); }, () => {});
-    return n ? n.oauthStatus(subject, service) : "no app";
-  }).then(setHas, (e) => { setHas(false); setSaid(words(e)); });
+  const read = async () => {
+    try {
+      const n = await nativeNow();
+      if (!n) { setHas("no app"); return; }
+      // Read the token file first so corruption is discovered and recorded before asking tokensProblem().
+      const ok = await n.oauthStatus(subject, service);
+      setHas(ok);
+      if (!ok) {
+        const p = await n.tokensProblem?.().catch(() => null);
+        if (p) setSaid((cur) => cur ?? p);
+      }
+    } catch (e) {
+      setHas(false);
+      setSaid(words(e));
+    }
+  };
   useEffect(() => { void read(); }, [subject, service.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (f: () => Promise<string | null>) => {
     setSaid(null); setBusy(true);

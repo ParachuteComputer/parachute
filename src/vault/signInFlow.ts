@@ -43,6 +43,7 @@ export type FirstVault = { hub: string; make: (name: string) => Promise<string>;
 export type Next = { go: string } | { pick: VaultPick } | { first: FirstVault } | { done: VaultRecord; parachute: Parachute; back?: string; signIn: boolean; why: Why };
 
 const fetchFor = (whose: "mine" | "theirs") => (whose === "mine" ? fetch.bind(globalThis) : limitedFetch());
+const stateOf = (authorize: string) => { try { return new URL(authorize).searchParams.get("state"); } catch { return null; } };
 
 /** The vault this device already calls home, when it is on this hub and among these. */
 function homeHere(parachute: Parachute, vaults: readonly string[]): string | null {
@@ -173,7 +174,7 @@ export async function startSignIn(hub: string, whose: "mine" | "theirs", withKey
     try {
       return await keySignIn(at, authorize);
     } catch (r) {
-      dropPending();
+      dropPending(stateOf(authorize));
       throw r;
     }
   };
@@ -241,7 +242,8 @@ export async function askVault(rec: Pick<VaultRecord, "issuer" | "vault">, level
   const parachute = await describe(hub, fetchFor(whose));
   const b = { parachute, step: "open" as const, vault: rec.vault, level, why, whose, ...(back ? { back } : {}), ...(allow ? { allow } : {}) };
   if (keysHere()) {
-    try { return await keySignIn(hub, await beginSignIn({ ...b, how: "key" })); } catch { dropPending(); }
+    const authorize = await beginSignIn({ ...b, how: "key" });
+    try { return await keySignIn(hub, authorize); } catch { dropPending(stateOf(authorize)); }
   }
   return beginSignIn({ ...b, how: "page" });
 }
@@ -257,7 +259,8 @@ async function openMade(parachute: Parachute, vault: string, line: string | null
   const back = move || share ? `/vault?${new URLSearchParams({ vault: keyFor(listVaults(), parachute.issuer, vault), show: "sharing" })}` : vaultAt(parachute.issuer, vault);
   const b = { parachute, step: "open" as const, vault, level: "write" as const, why: "open" as const, whose: "mine" as const, back, ...(line ? { say: line } : {}), ...(move ? { move } : {}) };
   if (keysHere()) {
-    try { return await keySignIn(parachute.hub, await beginSignIn({ ...b, how: "key" }, f)); } catch { dropPending(); }
+    const authorize = await beginSignIn({ ...b, how: "key" }, f);
+    try { return await keySignIn(parachute.hub, authorize); } catch { dropPending(stateOf(authorize)); }
   }
   return beginSignIn({ ...b, how: "page" }, f);
 }
@@ -305,7 +308,8 @@ export async function askManage(rec: Pick<VaultRecord, "issuer" | "vault">, back
   const parachute = await describe(hub, fetchFor(whose));
   const b = { parachute, step: "manage" as const, vault: rec.vault, why: "manage" as const, whose, back, applet };
   if (keysHere()) {
-    try { return await keySignIn(hub, await beginSignIn({ ...b, how: "key" })); } catch { dropPending(); }
+    const authorize = await beginSignIn({ ...b, how: "key" });
+    try { return await keySignIn(hub, authorize); } catch { dropPending(stateOf(authorize)); }
   }
   return beginSignIn({ ...b, how: "page" });
 }
