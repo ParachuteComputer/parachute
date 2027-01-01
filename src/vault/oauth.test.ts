@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { beginSignIn, cloudClientName, cloudOwnName, dropPending, SHELL_RETURN, completeSignIn, PendingApprovalError, refresh, revoke, type Begin, type Pending } from "./oauth";
+import { describe as describeHub } from "./parachute";
 import { forgetHosted, readHosted } from "./hosted";
 
 const PENDING_PREFIX = "parachute.oauth.pending.";
@@ -125,9 +126,15 @@ describe("completeSignIn", () => {
       { ...pending({ state: "bad-template-query" }), parachute: { ...P, vaultTemplate: "https://hub.example/v?at={name}" } },
       { ...pending({ state: "bad-template-hash" }), parachute: { ...P, vaultTemplate: "https://hub.example/v#{name}" } },
       { ...pending({ state: "bad-template-origin" }), parachute: { ...P, vaultTemplate: "https://evil.example/vault/{name}" } },
+      { ...pending({ state: "bad-template-unlisted" }), parachute: { ...P, boundOrigins: [P.issuer, "https://vaults.hub.example"], vaultTemplate: "https://evil.example/vault/{name}" } },
+      { ...pending({ state: "bad-template-bound-scheme" }), parachute: { ...P, boundOrigins: [P.issuer, "http://127.0.0.1:4100"], vaultTemplate: "http://127.0.0.1:4100/vault/{name}" } },
+      { ...pending({ state: "bad-bound-type" }), parachute: { ...P, boundOrigins: "https://vaults.hub.example" } },
+      { ...pending({ state: "bad-bound-slash" }), parachute: { ...P, boundOrigins: ["https://vaults.hub.example/"] } },
+      { ...pending({ state: "bad-bound-too-many" }), parachute: { ...P, boundOrigins: Array.from({ length: 21 }, (_, i) => `https://v${i}.hub.example`) } },
       { ...pending({ state: "bad-template-creds" }), parachute: { ...P, vaultTemplate: "https://user:pw@hub.example/vault/{name}" } },
       { ...pending({ state: "bad-template-http" }), parachute: { ...P, vaultTemplate: "http://hub.example/vault/{name}" } },
       { ...pending({ state: "bad-template-pub-scheme" }), parachute: { ...P, publicOrigin: "http://127.0.0.1:4100", vaultTemplate: "http://127.0.0.1:4100/vault/{name}" } },
+      { ...pending({ state: "bad-client-ok" }), clientOk: "yes" },
       { ...pending({ state: "bad-redirect" }), redirectUri: "javascript:alert(1)" },
     ]) {
       const s = bad.state;
@@ -159,6 +166,57 @@ describe("completeSignIn", () => {
       parachute: { ...P, publicOrigin: "https://notes.hub.example", vaultTemplate: "https://notes.hub.example/vault/{name}" },
     }));
     expect((await completeSignIn("code", "good-public-template", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }))).vault).toBe("recipes");
+  });
+  it("signs in when vaultTemplate is on a listed bound_origins host that isn't publicOrigin, and refuses unlisted origins", async () => {
+    const issuer = "https://id.hub.example";
+    const vaults = "https://vaults.hub.example";
+    const pub = "https://front.hub.example";
+    const desc = (bound: string[], template: string) => (async () => Response.json({
+      issuer,
+      door: "personal",
+      bound_origins: bound,
+      account_mcp_endpoint: `${vaults}/account/mcp`,
+      vault_url_template: template,
+    })) as unknown as typeof fetch;
+    const meta = {
+      ...META,
+      issuer,
+      authorization_endpoint: `${issuer}/oauth/authorize`,
+      token_endpoint: `${issuer}/oauth/token`,
+      registration_endpoint: `${issuer}/oauth/register`,
+    };
+
+    // First sign-in by issuer address: publicOrigin is unset, vaults is listed in bound_origins.
+    const p1 = await describeHub(issuer, desc([issuer, vaults], `${vaults}/vault/{name}`));
+    expect(p1.publicOrigin).toBeUndefined();
+    expect(p1.vaultTemplate).toBe(`${vaults}/vault/{name}`);
+    const reg1: string[] = [];
+    const auth1 = new URL(await beginSignIn({ parachute: p1, step: "open", vault: "recipes", level: "read", how: "page" }, discovery(meta, reg1)));
+    const done1 = await completeSignIn("code-1", auth1.searchParams.get("state")!, hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
+    expect(done1.vault).toBe("recipes");
+
+    // Sign-in by one listed name while vault_url_template lives on another listed origin.
+    const p2 = await describeHub(pub, desc([issuer, pub, vaults], `${vaults}/vault/{name}`));
+    expect(p2.publicOrigin).toBe(pub);
+    expect(p2.vaultTemplate).toBe(`${vaults}/vault/{name}`);
+    const auth2 = new URL(await beginSignIn({ parachute: p2, step: "open", vault: "recipes", level: "read", how: "page" }, discovery(meta, reg1)));
+    const done2 = await completeSignIn("code-2", auth2.searchParams.get("state")!, hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
+    expect(done2.vault).toBe("recipes");
+
+    // Unlisted vault_url_template is dropped by describe() and rejected outright if persisted in pending state.
+    const p3 = await describeHub(issuer, desc([issuer, vaults], "https://unlisted.example/vault/{name}"));
+    expect(p3.vaultTemplate).toBe(`${issuer}/vault/{name}`);
+    let called = 0;
+    const counting = (async () => { called++; return new Response(JSON.stringify({ access_token: "tok-a", scope: "vault:recipes:read" })); }) as unknown as typeof fetch;
+    putPending(pending({
+      state: "unlisted-vault-origin",
+      issuer,
+      tokenEndpoint: `${issuer}/oauth/token`,
+      parachute: { ...p1, vaultTemplate: "https://unlisted.example/vault/{name}" },
+    }));
+    await expect(completeSignIn("code-3", "unlisted-vault-origin", counting)).rejects.toThrow(/expired or was already used/);
+    expect(localStorage.getItem(pendingKey("unlisted-vault-origin"))).toBeNull();
+    expect(called).toBe(0);
   });
   it("a successful sign-in clears only its own state record and leaves concurrent same-hub and other-hub flows intact", async () => {
     const other = { hub: "https://other.example", issuer: "https://other.example", accountMcp: "https://other.example/account/mcp", vaultTemplate: "https://other.example/vault/{name}" };
@@ -331,6 +389,54 @@ describe("beginSignIn", () => {
     expect(recovered.searchParams.get("client_id")).toBe("client-1");
     expect(reg2).toHaveLength(1);
     expect(localStorage.getItem(pendingKey("stale-expired"))).toBeNull();
+  });
+  it("keeps a working registration when an abandoned first step is followed by a completed sign-in, and ignores other clientIds", async () => {
+    const reg: string[] = [];
+    // Start a list sign-in (client-1) and abandon it.
+    const abandoned = new URL(await beginSignIn(begin({ step: "list", fresh: true, how: "page" }), discovery(META, reg)));
+    const abandonedState = abandoned.searchParams.get("state")!;
+    expect(abandoned.searchParams.get("client_id")).toBe("client-1");
+
+    // Complete a second sign-in to the same hub using client-1.
+    const second = new URL(await beginSignIn(begin({ vault: "recipes", level: "read", how: "page" }), discovery(META, reg)));
+    expect(second.searchParams.get("client_id")).toBe("client-1");
+    await completeSignIn("code-ok", second.searchParams.get("state")!, hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
+
+    // Repeated fresh sign-ins keep client-1 while the earlier abandoned record stays waiting.
+    const third = new URL(await beginSignIn(begin({ step: "list", fresh: true, how: "page" }), discovery(META, reg)));
+    expect(third.searchParams.get("client_id")).toBe("client-1");
+    expect(reg).toHaveLength(1);
+    dropPending(third.searchParams.get("state"));
+    const fourth = new URL(await beginSignIn(begin({ step: "list", fresh: true, how: "page" }), discovery(META, reg)));
+    expect(fourth.searchParams.get("client_id")).toBe("client-1");
+    expect(reg).toHaveLength(1);
+    dropPending(fourth.searchParams.get("state"));
+
+    // The earlier waiting list flow stays completable.
+    const doneAbandoned = await completeSignIn("code-list", abandonedState, hub(200, { access_token: "tok-a", scope: "account:self:vaults" }));
+    expect(doneAbandoned.vault).toBeNull();
+
+    // A stale first-step record from a different clientId never drops the current cached clientId.
+    putPending(pending({ state: "stale-other-client", step: "list", vault: undefined, level: undefined, clientId: "client-dead" }));
+    const fifth = new URL(await beginSignIn(begin({ step: "list", fresh: true, how: "page" }), discovery(META, reg)));
+    expect(fifth.searchParams.get("client_id")).toBe("client-1");
+    expect(reg).toHaveLength(1);
+
+    // A first-step flow started after confirmation (fifth) and never completed still triggers re-registration.
+    const sixth = new URL(await beginSignIn(begin({ step: "list", fresh: true, how: "page" }), discovery(META, reg)));
+    expect(sixth.searchParams.get("client_id")).toBe("client-2");
+    expect(reg).toHaveLength(2);
+  });
+  it("drops an expired abandoned first-step record for the same client once a later sign-in succeeds", async () => {
+    const reg: string[] = [];
+    putPending(pending({ state: "expired-before-ok", step: "list", vault: undefined, level: undefined, clientId: "client-1", startedAt: Date.now() - 45 * 60_000 }));
+    localStorage.setItem("parachute.oauth.clients.v1", JSON.stringify({ "https://hub.example http://localhost:3000/oauth/callback": "client-1" }));
+    putPending(pending({ state: "ok-flow", vault: "recipes", level: "read", clientId: "client-1" }));
+    await completeSignIn("code-ok", "ok-flow", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
+    expect(localStorage.getItem(pendingKey("expired-before-ok"))).toBeNull();
+    const next = new URL(await beginSignIn(begin({ step: "list", fresh: true, how: "page" }), discovery(META, reg)));
+    expect(next.searchParams.get("client_id")).toBe("client-1");
+    expect(reg).toHaveLength(0);
   });
   it("keeps the registration when the last sign-in stopped past its first step (the hub had taken it)", async () => {
     const reg: string[] = [];

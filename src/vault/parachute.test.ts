@@ -95,7 +95,7 @@ group("describe", () => {
       const seen: { url: string; redirect?: RequestRedirect }[] = [];
       // the public name's copy says "cloud": only the issuer's own word is taken
       const p = await describe(PUBLIC, twoNames(desc({ door: "cloud" }), desc(), seen));
-      expect(p).toEqual({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}`, door: "personal", accountMcpListed: true });
+      expect(p).toEqual({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, boundOrigins: [ISSUER, PUBLIC], accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}`, door: "personal", accountMcpListed: true });
       // both are asked straight, never through a redirect
       expect(seen).toEqual([{ url: `${PUBLIC}/.well-known/parachute-account`, redirect: "manual" }, { url: `${ISSUER}/.well-known/parachute-account`, redirect: "manual" }]);
     });
@@ -231,12 +231,13 @@ group("describe", () => {
           expect((await ending).vaultTemplate).toBe(`${ISSUER}/vault/{name}`);
           expect(kept()).toEqual([[PUBLIC, `${PUBLIC}/vault/home`]]);
         }
-        // a persisted vaultTemplate with {name} in the host is replaced on issuerOnly fallback when refresh fails
+        // a persisted vaultTemplate with {name} in the host is replaced and boundOrigins is dropped on issuerOnly fallback when refresh fails
         const badTemplate = await describeAgain(
-          { hub: "https://x.example", issuer: "https://x.example", accountMcp: "https://x.example/account/mcp", vaultTemplate: "https://{name}.example/vault" },
+          { hub: "https://x.example", issuer: "https://x.example", boundOrigins: ["https://x.example", "https://vaults.x.example"], accountMcp: "https://x.example/account/mcp", vaultTemplate: "https://{name}.example/vault" },
           (async () => { throw new TypeError("offline"); }) as unknown as typeof fetch,
         );
         expect(badTemplate.vaultTemplate).toBe("https://x.example/vault/{name}");
+        expect(badTemplate.boundOrigins).toBeUndefined();
       } finally { localStorage.clear(); }
     });
     it("is refused when either side doesn't list the typed name, or lists it in any form but the exact origin", async () => {
