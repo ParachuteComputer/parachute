@@ -14,15 +14,28 @@ type Posted = { msg: unknown; targetOrigin: string };
 
 function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
   const parsed = new DOMParser().parseFromString(SANDBOX_HTML, "text/html");
-  const inner = parsed.getElementById("inner") as HTMLIFrameElement;
+  const initialInner = parsed.getElementById("inner") as HTMLIFrameElement;
   const toShell: Posted[] = [];
   const toInner: Posted[] = [];
 
   const fakeParent = { postMessage: vi.fn((msg: unknown, targetOrigin: string) => { toShell.push({ msg, targetOrigin }); }) } as unknown as Window;
-  const fakeInner = { postMessage: vi.fn((msg: unknown, targetOrigin: string) => { toInner.push({ msg, targetOrigin }); }) } as unknown as Window;
   const stranger = { postMessage: vi.fn() } as unknown as Window;
 
-  Object.defineProperty(inner, "contentWindow", { value: fakeInner, configurable: true });
+  function wireFrame(frame: HTMLIFrameElement) {
+    const win = { postMessage: vi.fn((msg: unknown, targetOrigin: string) => { toInner.push({ msg, targetOrigin }); }) } as unknown as Window;
+    Object.defineProperty(frame, "contentWindow", { value: win, configurable: true });
+    const origClone = frame.cloneNode.bind(frame);
+    frame.cloneNode = (deep?: boolean) => {
+      const cloned = origClone(deep) as HTMLIFrameElement;
+      return wireFrame(cloned).frame;
+    };
+    return { frame, win };
+  }
+
+  wireFrame(initialInner);
+  const currentInner = () => (parsed.getElementById("inner") as HTMLIFrameElement) ?? initialInner;
+  const currentInnerWin = () => currentInner().contentWindow as unknown as Window;
+
   const listeners = new Map<string, EventListenerOrEventListenerObject[]>();
   const docListeners = new Map<string, EventListenerOrEventListenerObject[]>();
 
@@ -42,7 +55,7 @@ function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
     },
   };
   const fakeDocument = {
-    getElementById: (id: string) => (id === "inner" ? inner : null),
+    getElementById: (id: string) => parsed.getElementById(id),
     addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
       const list = docListeners.get(type) ?? [];
       list.push(fn);
@@ -61,12 +74,23 @@ function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
   const sendMessage = (source: unknown, origin: string, data: unknown) => {
     fakeWindow.dispatch("message", { source, origin, data } as unknown as Event);
   };
-  const fireInnerLoad = () => inner.dispatchEvent(new Event("load"));
+  const fireInnerLoad = (frame: HTMLIFrameElement = currentInner()) => frame.dispatchEvent(new Event("load"));
   const fireViolation = (effectiveDirective: string, blockedURI: string, violatedDirective = "") => {
     fakeDocument.dispatch("securitypolicyviolation", { effectiveDirective, violatedDirective, blockedURI } as unknown as Event);
   };
 
-  return { inner, fakeParent, fakeInner, stranger, fakeWindow, toShell, toInner, sendMessage, fireInnerLoad, fireViolation };
+  return {
+    get inner() { return currentInner(); },
+    get fakeInner() { return currentInnerWin(); },
+    fakeParent,
+    stranger,
+    fakeWindow,
+    toShell,
+    toInner,
+    sendMessage,
+    fireInnerLoad,
+    fireViolation,
+  };
 }
 
 describe("sandbox/sandbox.html", () => {
@@ -183,6 +207,39 @@ describe("sandbox/sandbox.js relay", () => {
     // later different origin is rejected
     unlocked.sendMessage(unlocked.fakeParent, OTHER_ORIGIN, { px: "msg", data: "nope" });
     expect(unlocked.toInner).toEqual([]);
+  });
+
+  it("drops stale load events and messages when a new load supersedes an in-flight srcdoc", () => {
+    const px = mountProxy();
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>A</p>", token: "tok-A" });
+    const frameA = px.inner;
+    const winA = px.fakeInner;
+
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>B</p>", token: "tok-B" });
+    const frameB = px.inner;
+    const winB = px.fakeInner;
+
+    expect(frameB).not.toBe(frameA);
+    expect(winB).not.toBe(winA);
+    expect(frameB.srcdoc).toBe("<p>B</p>");
+    expect(frameB.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frameB.getAttribute("allow")).toBe(NO_DEVICES);
+    expect(frameB.getAttribute("referrerpolicy")).toBe("no-referrer");
+
+    // Stale load and message from A must be ignored.
+    px.fireInnerLoad(frameA);
+    px.sendMessage(winA, "null", { from: "A" });
+    expect(px.toShell).toEqual([]);
+
+    // B's load and a subsequent self-navigation on B report tok-B.
+    px.fireInnerLoad(frameB);
+    px.fireInnerLoad(frameB);
+    px.sendMessage(winB, "null", { from: "B" });
+    expect(px.toShell).toEqual([
+      { msg: { px: "load", token: "tok-B" }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "load", token: "tok-B" }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "msg", data: { from: "B" } }, targetOrigin: SHELL_ORIGIN },
+    ]);
   });
 
   it("accepts tauri://localhost as a valid shell origin", () => {

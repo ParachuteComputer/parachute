@@ -11,8 +11,8 @@
   var shellOrigin = explicitShell && ORIGIN_RE.test(rawShell) ? rawShell : null;
   var shellInvalid = explicitShell && shellOrigin === null;
 
-  var armed = false;
-  var docToken = null;
+  var activeFrame = null;
+  var activeOnLoad = null;
 
   function postToShell(msg) {
     if (!shellOrigin || window.parent === window) return;
@@ -23,14 +23,29 @@
     return v !== null && typeof v === "object" && !Array.isArray(v);
   }
 
-  function loadEnvelope() {
-    return docToken !== null ? { px: "load", token: docToken } : { px: "load" };
+  // Replace the inner iframe on every load so a stale load event or message from a
+  // superseded srcdoc can never be reported under the next document's token.
+  function loadDoc(srcdoc, token) {
+    var prev = inner;
+    if (activeOnLoad) {
+      prev.removeEventListener("load", activeOnLoad);
+      activeOnLoad = null;
+    }
+    var next = prev.cloneNode(false);
+    var frameToken = typeof token === "string" ? token : null;
+    var onLoad = function () {
+      if (next !== activeFrame) return;
+      postToShell(frameToken !== null ? { px: "load", token: frameToken } : { px: "load" });
+    };
+    next.addEventListener("load", onLoad);
+    next.srcdoc = srcdoc;
+    activeFrame = next;
+    activeOnLoad = onLoad;
+    inner = next;
+    if (prev.parentNode) {
+      prev.parentNode.replaceChild(next, prev);
+    }
   }
-
-  inner.addEventListener("load", function () {
-    if (!armed) return;
-    postToShell(loadEnvelope());
-  });
 
   document.addEventListener("securitypolicyviolation", function (e) {
     var directive = String(e.effectiveDirective || e.violatedDirective || "");
@@ -63,9 +78,7 @@
     }
 
     if (d.px === "load" && typeof d.srcdoc === "string") {
-      armed = true;
-      docToken = typeof d.token === "string" ? d.token : null;
-      inner.srcdoc = d.srcdoc;
+      loadDoc(d.srcdoc, d.token);
     } else if (d.px === "msg" && Object.prototype.hasOwnProperty.call(d, "data")) {
       if (inner.contentWindow) {
         inner.contentWindow.postMessage(d.data, "*");

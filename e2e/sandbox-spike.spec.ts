@@ -105,6 +105,11 @@ async function startHarness(sandboxScriptSrc: string) {
       const f = document.getElementById("px");
       f.contentWindow.postMessage({ px: "msg", data }, "*");
     };
+    window.__loadRapid = (docA, tokA, docB, tokB) => {
+      const f = document.getElementById("px");
+      f.contentWindow.postMessage({ px: "load", srcdoc: docA, token: tokA }, "*");
+      f.contentWindow.postMessage({ px: "load", srcdoc: docB, token: tokB }, "*");
+    };
   `;
 
   const shellHtml = `<!doctype html>
@@ -117,6 +122,87 @@ async function startHarness(sandboxScriptSrc: string) {
 </body>
 </html>`;
 
+  const activationJs = `
+    const host = document.getElementById("host");
+    const f = document.createElement("iframe");
+    f.id = "px";
+    f.title = "Sandbox proxy";
+    f.setAttribute("sandbox", "allow-scripts");
+    f.setAttribute("allow", ${JSON.stringify(NO_DEVICES)});
+    f.referrerPolicy = "no-referrer";
+    f.style.width = "320px";
+    f.style.height = "160px";
+    f.src = ${JSON.stringify(`${sandboxOrigin}/sandbox.html`)} + "?shell=" + encodeURIComponent(location.origin);
+
+    const innerDoc = [
+      '<!doctype html><html>',
+      '<head><meta http-equiv="Content-Security-Policy" content="default-src \\'none\\'; script-src \\'unsafe-inline\\'; style-src \\'unsafe-inline\\'; connect-src \\'none\\'; frame-src \\'none\\'; form-action \\'none\\'; base-uri \\'none\\'"></head>',
+      '<body style="margin:0;padding:0">',
+      '<button id="tap" style="position:fixed;left:0;top:0;width:120px;height:40px">Tap me</button>',
+      '<script>',
+      'document.getElementById("tap").addEventListener("click", function () {',
+      '  var ua = navigator.userActivation;',
+      '  parent.postMessage({ kind: "tap", innerActive: Boolean(ua && ua.isActive), innerHasBeenActive: Boolean(ua && ua.hasBeenActive) }, "*");',
+      '});',
+      '<\\/script></body></html>',
+    ].join("");
+
+    let announcedReady = false;
+    function waitInactiveBaseline() {
+      const ua = navigator.userActivation;
+      if (!ua) {
+        console.log("ACTIVATION_READY " + JSON.stringify({ hasApi: false, isActive: false, hasBeenActive: false }));
+        return;
+      }
+      if (!ua.isActive) {
+        if (!announcedReady) {
+          announcedReady = true;
+          console.log("ACTIVATION_READY " + JSON.stringify({ hasApi: true, isActive: ua.isActive, hasBeenActive: ua.hasBeenActive }));
+        }
+        return;
+      }
+      setTimeout(waitInactiveBaseline, 100);
+    }
+
+    window.addEventListener("message", (e) => {
+      if (e.source !== f.contentWindow) return;
+      const d = e.data;
+      if (d && d.px === "load" && d.token === "act") {
+        setTimeout(waitInactiveBaseline, 200);
+      } else if (d && d.px === "msg" && d.data && d.data.kind === "tap") {
+        const ua = navigator.userActivation;
+        const active = document.activeElement;
+        console.log("ACTIVATION_TAP " + JSON.stringify({
+          hasApi: Boolean(ua),
+          isActive: Boolean(ua && ua.isActive),
+          hasBeenActive: Boolean(ua && ua.hasBeenActive),
+          activeIsOuter: active === f,
+          activeTag: active ? active.tagName : null,
+          innerActive: d.data.innerActive,
+          innerHasBeenActive: d.data.innerHasBeenActive,
+        }));
+      }
+    });
+
+    f.addEventListener("load", () => {
+      f.contentWindow.postMessage({ px: "load", srcdoc: innerDoc, token: "act" }, "*");
+    }, { once: true });
+    host.replaceChildren(f);
+  `;
+
+  const activationHtml = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Activation Spike</title>
+  <style>html, body, #host, #px { margin: 0; padding: 0; border: 0; width: 320px; height: 160px; display: block; overflow: hidden; }</style>
+</head>
+<body>
+  <div id="host"></div>
+  <script src="/activation.js"></script>
+</body>
+</html>`;
+
   const shellServer = createServer((req, res) => {
     shellServerRequests.push(`${req.method} ${req.url ?? "/"}`);
     const path = (req.url ?? "/").split("?")[0];
@@ -124,6 +210,16 @@ async function startHarness(sandboxScriptSrc: string) {
     if (path === "/shell.js") {
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "content-security-policy": csp });
       res.end(shellJs);
+      return;
+    }
+    if (path === "/activation.js") {
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "content-security-policy": csp });
+      res.end(activationJs);
+      return;
+    }
+    if (path === "/activation") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": csp });
+      res.end(activationHtml);
       return;
     }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": csp });
@@ -201,7 +297,7 @@ test("experiment #2: outer sandbox=allow-scripts loads ./sandbox.js under script
   }
 });
 
-test("experiment #3: anti-spoofing, ArrayBuffer, activation/focus, single load, and frame-src violations", async ({ page }) => {
+test("experiment #3: anti-spoofing, ArrayBuffer, single load, rapid load replacement, and frame-src violations", async ({ page }) => {
   const h = await startHarness("'self' 'unsafe-inline'");
 
   try {
@@ -264,19 +360,6 @@ test("experiment #3: anti-spoofing, ArrayBuffer, activation/focus, single load, 
       data: { px: "msg", data: { gotBuffer: true } },
     });
 
-    // Click inside double iframe -> check userActivation & activeElement on shell.
-    await page.frameLocator("#px").frameLocator("#inner").locator("#tap").click();
-    await expect.poll(async () => {
-      const events = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events);
-      return events.some((e) => e.data.px === "msg" && e.data.data?.kind === "tap");
-    }, { timeout: 5000 }).toBe(true);
-    const tapEvent = await page.evaluate(() =>
-      (window as unknown as { __events: ShellEvent[] }).__events.find((e) => e.data.px === "msg" && e.data.data?.kind === "tap")!,
-    );
-    expect(tapEvent.isActive).toBe(true);
-    expect(tapEvent.activeIsOuter).toBe(true);
-    expect(tapEvent.data.data?.innerActive).toBe(true);
-
     // Anti-spoofing + single load + no inner connect-src leakage.
     const beforeNav = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events);
     expect(beforeNav.filter((e) => e.data.px === "load")).toHaveLength(1);
@@ -289,6 +372,23 @@ test("experiment #3: anti-spoofing, ArrayBuffer, activation/focus, single load, 
       parentBlocked: true,
       storageBlocked: true,
     });
+
+    // Rapid load replacement: superseded docA never reports load under docB's token.
+    await page.evaluate(() => (window as unknown as { __mountProxy: () => Promise<void> }).__mountProxy());
+    await page.evaluate(() => { (window as unknown as { __events: ShellEvent[] }).__events = []; });
+    await page.evaluate(() => {
+      const docA = `<!doctype html><html><body><script>parent.postMessage({ kind: "rapid", which: "A" }, "*");</script></body></html>`;
+      const docB = `<!doctype html><html><body><script>parent.postMessage({ kind: "rapid", which: "B" }, "*");</script></body></html>`;
+      (window as unknown as { __loadRapid: (a: string, ta: string, b: string, tb: string) => void }).__loadRapid(docA, "rapid-a", docB, "rapid-b");
+    });
+    await expect.poll(async () => {
+      const events = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events);
+      return events.some((e) => e.data.px === "load" && e.data.token === "rapid-b")
+        && events.some((e) => e.data.px === "msg" && e.data.data?.kind === "rapid" && e.data.data?.which === "B");
+    }, { timeout: 5000 }).toBe(true);
+    const rapidEvents = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events);
+    expect(rapidEvents.filter((e) => e.data.px === "load").map((e) => e.data)).toEqual([{ px: "load", token: "rapid-b" }]);
+    expect(rapidEvents.some((e) => e.data.px === "msg" && e.data.data?.which === "A")).toBe(false);
 
     // Frame-src violation reporting for navigation vectors (self, meta, anchor, parse).
     const vectors = [
@@ -308,6 +408,53 @@ test("experiment #3: anti-spoofing, ArrayBuffer, activation/focus, single load, 
         );
       }, { timeout: 5000 }).toBe(true);
     }
+  } finally {
+    await h.close();
+  }
+});
+
+test("experiment #3 (activation): real click inside double iframe activates shell from inactive baseline", async ({ page }) => {
+  const h = await startHarness("'self' 'unsafe-inline'");
+
+  try {
+    // Zero page.evaluate or locator calls run between goto and mouse.click so Chromium never injects a user gesture.
+    const readyPromise = page.waitForEvent("console", {
+      predicate: (m) => m.text().startsWith("ACTIVATION_READY "),
+      timeout: 15_000,
+    });
+
+    await page.goto(`${h.shellOrigin}/activation`);
+
+    const ready = JSON.parse((await readyPromise).text().slice("ACTIVATION_READY ".length)) as {
+      hasApi: boolean;
+      isActive: boolean;
+      hasBeenActive: boolean;
+    };
+    expect(ready.hasApi).toBe(true);
+    expect(ready.isActive).toBe(false);
+    expect(ready.hasBeenActive).toBe(false);
+
+    const tapPromise = page.waitForEvent("console", {
+      predicate: (m) => m.text().startsWith("ACTIVATION_TAP "),
+      timeout: 10_000,
+    });
+    await page.mouse.click(60, 20);
+
+    const tap = JSON.parse((await tapPromise).text().slice("ACTIVATION_TAP ".length)) as {
+      hasApi: boolean;
+      isActive: boolean;
+      hasBeenActive: boolean;
+      activeIsOuter: boolean;
+      activeTag: string | null;
+      innerActive: boolean;
+      innerHasBeenActive: boolean;
+    };
+    expect(tap.hasApi).toBe(true);
+    expect(tap.isActive).toBe(true);
+    expect(tap.hasBeenActive).toBe(true);
+    expect(tap.activeIsOuter).toBe(true);
+    expect(tap.innerActive).toBe(true);
+    expect(tap.innerHasBeenActive).toBe(true);
   } finally {
     await h.close();
   }
