@@ -390,12 +390,36 @@ export function useHostProxyOrigin(): { via: string | null | undefined; fallback
   return { via, fallback };
 }
 
+/** Queue `cb` behind already-queued window messages: uses a `MessageChannel` post (same posted-message FIFO turn without
+ *  timer clamping), falling back to `setTimeout(0)` when `MessageChannel` is unavailable. Returns a cancel function. */
+function yieldAfterMessages(cb: () => void): () => void {
+  if (typeof MessageChannel !== "undefined") {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      ch.port1.close();
+      ch.port2.close();
+      cb();
+    };
+    ch.port2.postMessage(null);
+    return () => {
+      ch.port1.onmessage = null;
+      ch.port1.close();
+      ch.port2.close();
+    };
+  }
+  const id = window.setTimeout(cb, 0);
+  return () => window.clearTimeout(id);
+}
+
 /** Real-host handshake timeout (reuses ProbeFrame's `PROXY_ANSWER_MS`): measures only sandbox.js's `px:ack`
- *  acknowledgement of `px:load` for the active `sessionToken` (never an applet reply), and restarts whenever the
- *  document session token changes. Reads synchronously updated session and acknowledgement refs directly (no React
- *  state reliance and no macrotask yield). If the proxy does not acknowledge in time, call `proxyUnreachable()`,
- *  record an in-memory failure for this window so later mounts stay on srcdoc until restart or a manual re-check,
- *  and fall back this mount to srcdoc. */
+ *  acknowledgement of `px:load` for a real (non-null) `sessionToken` (never an applet reply), and never arms while
+ *  `sessionToken` is null. Captures the token when armed, clears the timer and any pending yield synchronously in
+ *  layout cleanup (Suspense hide, unmount, token change), and ignores a fired callback whose captured token is no longer
+ *  current. Reads synchronously updated session and acknowledgement refs AND yields behind already-queued window
+ *  messages via `MessageChannel` (`setTimeout(0)` fallback) before judging, so a `px:ack` posted before the deadline
+ *  still counts if delivery was delayed. If still unacknowledged, calls `proxyUnreachable()`, records an in-memory
+ *  failure for this window so later mounts stay on srcdoc until restart or a manual re-check, and falls back this mount
+ *  to srcdoc. */
 export function useProxyHandshakeTimeout(
   via: string | null | undefined,
   sessionToken: string | null,
@@ -406,17 +430,30 @@ export function useProxyHandshakeTimeout(
 ) {
   const fallbackRef = useRef(fallback);
   useLayoutEffect(() => { fallbackRef.current = fallback; }, [fallback]);
-  useEffect(() => {
-    if (!via || stopped) return;
-    if (sessionToken !== null && ackedTokenRef.current === sessionToken) return;
+  useLayoutEffect(() => {
+    if (!via || stopped || sessionToken === null) return;
+    const token = sessionToken;
+    if (ackedTokenRef.current === token) return;
+    let cancelled = false;
+    let cancelYield: (() => void) | null = null;
+    const isPending = () => !cancelled && sessionTokenRef.current === token && ackedTokenRef.current !== token;
     const t = window.setTimeout(() => {
-      if (sessionTokenRef.current !== sessionToken) return;
-      if (sessionToken !== null && ackedTokenRef.current === sessionToken) return;
-      proxyUnreachable();
-      recordProxyFailure();
-      fallbackRef.current();
+      if (!isPending()) return;
+      // Yield behind already-queued window messages so a px:ack posted before the deadline still counts.
+      cancelYield = yieldAfterMessages(() => {
+        cancelYield = null;
+        if (!isPending()) return;
+        proxyUnreachable();
+        recordProxyFailure();
+        fallbackRef.current();
+      });
     }, PROXY_ANSWER_MS);
-    return () => window.clearTimeout(t);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+      cancelYield?.();
+      cancelYield = null;
+    };
   }, [via, sessionToken, sessionTokenRef, ackedTokenRef, stopped]);
 }
 

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRouter } from "../router";
 import { createThemeModule } from "../modules/theme";
-import { capGate, clearProxyFailure, clearSelfTest, currentUserAgent, gateMode, parseSelfTest, platformName, readSelfTestRaw, setProxyRunFacts, storeSelfTest, subscribeProxyFailure, subscribeSelfTest, type GateMode } from "./gate";
+import { capGate, clearProxyFailure, clearSelfTest, currentUserAgent, GATE_RANK, gateMode, parseSelfTest, platformName, readSelfTestRaw, setProxyRunFacts, storeSelfTest, subscribeProxyFailure, subscribeSelfTest, type GateMode } from "./gate";
 import { evaluateProbe, FRAME_CHECK_IDS, navProbeHtml, navVerdict, NAV_STAGES, PROBE_HTML, type ProbeResult } from "./probe";
 import ProbeFrame, { type ProbeOutcome } from "./ProbeFrame";
 import { sandboxOrigin, useSandboxOrigin } from "../sandboxTransport";
@@ -42,6 +42,25 @@ export const proxyFailedChecks = (last: Pick<ProbeResult, "mode"> | null | undef
   proxySelfTestFailed(last, proxyLast) && proxyLast
     ? proxyLast.checks.filter((c) => !c.ok && (last?.mode !== "approved-code" || !WEBRTC_CHECKS.includes(c.id)))
     : [];
+/** What Settings reports for the separate sandbox proxy frame: both the live proxy verdict (when the gate is open)
+ *  and a proxy failed or weaker than the main self-test result, whatever the gate state. */
+export function proxyStatus(
+  mode: GateMode | "closed",
+  run: Pick<RunState, "running" | "proxyRunning" | "last" | "proxyLast" | "proxyCap">,
+  proxyAllowed: boolean,
+): { bad: boolean; failed: ProbeResult["checks"] } {
+  const live = mode !== "closed" ? { mode } : null;
+  const rank = (m: { mode: ProbeResult["mode"] } | null) => (m && m.mode !== "failed" ? GATE_RANK[m.mode] : 0);
+  // Compare against the stricter of the live gate and the main run result so a weaker proxy stays flagged
+  // (with its failing checks) even when the gate closes or narrows while sticky proxyCap remains failed.
+  const baseline = rank(live) >= rank(run.last) ? live ?? run.last : run.last;
+  const weaker = proxySelfTestFailed(baseline, run.proxyLast);
+  const staysOn = mode === "sealed" || mode === "approved-code";
+  const bad = staysOn
+    ? !run.running && !run.proxyRunning && (weaker || ((run.proxyLast !== null || run.proxyCap === "failed") && !proxyAllowed))
+    : weaker;
+  return { bad, failed: bad ? proxyFailedChecks(baseline, run.proxyLast) : [] };
+}
 const listeners = new Set<() => void>();
 const syncProxyFacts = () => setProxyRunFacts({
   platform: PLATFORM,

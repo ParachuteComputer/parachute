@@ -5,11 +5,13 @@
 // - A frame-src violation from a proxied host stops that frame (named); forged/stale/bad-origin messages do not.
 // - RPC replies come only from the current session (closed or rotated sessions never answer or accept messages).
 // - Later in-memory verdict changes (or unrelated storage changes) never reload a running host or clear `stopped`; newly mounted hosts read this window's verdict.
-// - Real hosts measure only sandbox.js's `px:ack` acknowledgement of `px:load` keyed to the session token (never an applet
-//   reply), record `px:ack` synchronously in a ref (no React state reliance or macrotask yield), call `proxyUnreachable()`,
-//   record an in-memory failure (never persisted), and fall back that mount to srcdoc.
+// - Real hosts measure only sandbox.js's `px:ack` acknowledgement of `px:load` keyed to a real (non-null) session
+//   token (never an applet reply), record `px:ack` synchronously in a ref, yield via `MessageChannel` behind queued
+//   messages when the deadline timer fires, clear timers synchronously on Suspense hide/unmount/token change, call
+//   `proxyUnreachable()`, record an in-memory failure (never persisted), and fall back that mount to srcdoc.
 // - Replacing a proxied document restarts the handshake timer with the new session token.
 // - Hosts pass the shell's light/dark scheme on `px:load` and update it via `px:scheme` on theme changes.
+import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -47,6 +49,11 @@ const lastLoad = (seen: Posted[]) =>
   seen.map((p) => p.msg as { px?: string; token?: string; srcdoc?: string }).filter((m) => m.px === "load").at(-1);
 const from = (source: Window, data: unknown, origin = "null") =>
   act(() => { window.dispatchEvent(new MessageEvent("message", { data, source, origin })); });
+const flushMessages = () => new Promise<void>((resolve) => {
+  const ch = new MessageChannel();
+  ch.port1.onmessage = () => { ch.port1.close(); ch.port2.close(); resolve(); };
+  ch.port2.postMessage(null);
+});
 
 async function seedPass(mode: GateMode, proxy?: ProxyResult, opts: { passedAt?: string; proxyCap?: "failed" | null; running?: boolean } = {}) {
   const { platformName, setProxyRunFacts, storeSelfTest } = await import("./selftest/gate");
@@ -481,7 +488,7 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     vi.useRealTimers();
   });
 
-  it("handles px:ack synchronously before the deadline without waiting for a React commit or macrotask yield (Codex N1, Claude N1)", async () => {
+  it("handles px:ack synchronously before the deadline without waiting for a React commit", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     inShell(true);
@@ -497,10 +504,11 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     const tok = lastLoad(seen)!.token!;
 
     // Advance just short of PROXY_ANSWER_MS (5000 ms), then dispatch px:ack directly without act()/React commit
-    // and let the scheduled timeout fire immediately.
+    // and let the scheduled timeout fire and yield flush.
     vi.advanceTimersByTime(4_999);
     window.dispatchEvent(new MessageEvent("message", { data: { px: "ack", token: tok }, source: frame.contentWindow, origin: "null" }));
     vi.advanceTimersByTime(1);
+    await act(async () => { await flushMessages(); });
     expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
     expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
     expect(frame.hasAttribute("srcdoc")).toBe(false);
@@ -508,18 +516,150 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     expect(proxyAllowedNow()).toBe(true);
     expect(await sandboxOrigin()).toBe(PROXY);
 
-    // Without px:ack on a new mount, fallback fires right at PROXY_ANSWER_MS (no extra setTimeout(0) yield).
+    // Without px:ack on a new loaded mount, fallback waits for the MessageChannel yield after PROXY_ANSWER_MS.
     view.unmount();
     const unacked = await loadAppletFrame();
     const f2 = unacked.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
     expect(f2.getAttribute("src")).toBe(proxySrc(PROXY));
-    vi.advanceTimersByTime(4_999);
+    act(() => { f2.dispatchEvent(new Event("load")); });
+    vi.advanceTimersByTime(5_000);
+    // Before the queued MessageChannel yield drains, fallback has not judged yet.
     expect(unacked.container.querySelector("iframe.applet-frame")).toBe(f2);
-    act(() => { vi.advanceTimersByTime(1); });
+    expect(proxyAllowedNow()).toBe(true);
+    await act(async () => { await flushMessages(); });
     const fallback = unacked.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
     expect(fallback.getAttribute("src")).toBeNull();
     expect(fallback.hasAttribute("srcdoc")).toBe(true);
     expect(proxyAllowedNow()).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("counts a px:ack queued in the same tick as the deadline timer fires (Codex N1, Codex r2 N2, Claude N1)", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("./sandboxTransport");
+    await sandboxOrigin();
+    const view = await loadAppletFrame();
+    const frame = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    const seen = recordPosts(frame.contentWindow!);
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const tok = lastLoad(seen)!.token!;
+
+    vi.advanceTimersByTime(4_999);
+    // Queue px:ack delivery on the message queue, then fire the deadline timer in the same synchronous tick so the
+    // timer's MessageChannel yield is queued strictly behind the already-queued ack.
+    const ackCh = new MessageChannel();
+    ackCh.port1.onmessage = () => {
+      ackCh.port1.close();
+      ackCh.port2.close();
+      window.dispatchEvent(new MessageEvent("message", { data: { px: "ack", token: tok }, source: frame.contentWindow, origin: "null" }));
+    };
+    ackCh.port2.postMessage(null);
+    vi.advanceTimersByTime(1);
+    await act(async () => { await flushMessages(); });
+
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    const { proxyAllowedNow } = await import("./selftest/gate");
+    expect(proxyAllowedNow()).toBe(true);
+    expect(await sandboxOrigin()).toBe(PROXY);
+    vi.useRealTimers();
+  });
+
+  it("does not arm the timer or record a proxy failure when Suspense hides before the proxy loads (Codex r2 N1)", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("./sandboxTransport");
+    await sandboxOrigin();
+    const { default: AppletFrame } = await import("./frame");
+    const router = createRouter([createThemeModule({ theme: () => ({ accent: "proxied" }) })]);
+    const never = new Promise<never>(() => {});
+    const Suspender = () => { throw never; };
+
+    const view = render(
+      <Suspense fallback={<p>hidden</p>}>
+        <AppletFrame html="<p>before load</p>" title="Demo" router={router} grant={{}} ready={{}} />
+      </Suspense>,
+    );
+    const frame = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+
+    // Hide via Suspense before `load` fires (sessionToken is still null).
+    view.rerender(
+      <Suspense fallback={<p>hidden</p>}>
+        <AppletFrame html="<p>before load</p>" title="Demo" router={router} grant={{}} ready={{}} />
+        <Suspender />
+      </Suspense>,
+    );
+    expect(view.getByText("hidden")).toBeTruthy();
+
+    vi.advanceTimersByTime(6_500);
+    await act(async () => { await flushMessages(); });
+    const { proxyAllowedNow } = await import("./selftest/gate");
+    expect(proxyAllowedNow()).toBe(true);
+    expect(await sandboxOrigin()).toBe(PROXY);
+
+    // Reveal again: frame stays on the proxy and completes its handshake normally.
+    view.rerender(
+      <Suspense fallback={<p>hidden</p>}>
+        <AppletFrame html="<p>before load</p>" title="Demo" router={router} grant={{}} ready={{}} />
+      </Suspense>,
+    );
+    const revealed = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    expect(revealed.getAttribute("src")).toBe(proxySrc(PROXY));
+    const seen = recordPosts(revealed.contentWindow!);
+    act(() => { revealed.dispatchEvent(new Event("load")); });
+    const tok = lastLoad(seen)!.token!;
+    await from(revealed.contentWindow!, { px: "ack", token: tok });
+    vi.advanceTimersByTime(6_500);
+    await act(async () => { await flushMessages(); });
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(revealed);
+    expect(proxyAllowedNow()).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("clears a pending handshake timer when Suspense hides after load before px:ack", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("./sandboxTransport");
+    await sandboxOrigin();
+    const { default: AppletFrame } = await import("./frame");
+    const router = createRouter([createThemeModule({ theme: () => ({ accent: "proxied" }) })]);
+    const never = new Promise<never>(() => {});
+    const Suspender = () => { throw never; };
+
+    const view = render(
+      <Suspense fallback={<p>hidden</p>}>
+        <AppletFrame html="<p>after load</p>" title="Demo" router={router} grant={{}} ready={{}} />
+      </Suspense>,
+    );
+    const frame = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    vi.advanceTimersByTime(4_999);
+
+    view.rerender(
+      <Suspense fallback={<p>hidden</p>}>
+        <AppletFrame html="<p>after load</p>" title="Demo" router={router} grant={{}} ready={{}} />
+        <Suspender />
+      </Suspense>,
+    );
+    expect(view.getByText("hidden")).toBeTruthy();
+
+    vi.advanceTimersByTime(2_000);
+    await act(async () => { await flushMessages(); });
+    const { proxyAllowedNow } = await import("./selftest/gate");
+    expect(proxyAllowedNow()).toBe(true);
+    expect(await sandboxOrigin()).toBe(PROXY);
     vi.useRealTimers();
   });
 
@@ -542,6 +682,7 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     frame.dispatchEvent(new Event("load"));
     // tok1's timer fires at 5000 ms before React commits tok2; it must not fail or switch to srcdoc.
     vi.advanceTimersByTime(1);
+    await act(async () => { await flushMessages(); });
     expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
     expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
     expect(frame.hasAttribute("srcdoc")).toBe(false);
@@ -553,6 +694,7 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     expect(tok2).not.toBe(tok1);
     window.dispatchEvent(new MessageEvent("message", { data: { px: "ack", token: tok2 }, source: frame.contentWindow, origin: "null" }));
     vi.advanceTimersByTime(5_000);
+    await act(async () => { await flushMessages(); });
     expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
     expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
     expect(proxyAllowedNow()).toBe(true);
@@ -568,10 +710,12 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     const { markProxyAnswered, sandboxOrigin } = await import("./sandboxTransport");
     markProxyAnswered();
     const view = await loadAppletFrame();
-    await waitFor(() => {
+    const frame = await waitFor(() => {
       const f = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement | null;
       if (!f?.getAttribute("src")) throw new Error("waiting for proxy src");
+      return f;
     });
+    act(() => { frame.dispatchEvent(new Event("load")); });
     await act(async () => { vi.advanceTimersByTime(5_100); });
     const fallback = await waitFor(() => {
       const f = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement | null;
@@ -743,10 +887,12 @@ describe("EmbedIframe proxy routing and isolation", { timeout: 20_000 }, () => {
     }));
 
     const { view } = await renderEmbed({});
-    await waitFor(() => {
+    const frame = await waitFor(() => {
       const f = view.container.querySelector("iframe.embed-frame[title=Stats]") as HTMLIFrameElement | null;
       if (!f?.getAttribute("src")) throw new Error("waiting for embed proxy src");
+      return f;
     }, { timeout: 8000 });
+    act(() => { frame.dispatchEvent(new Event("load")); });
     await act(async () => { vi.advanceTimersByTime(5_100); });
     const fallback = await waitFor(() => {
       const f = view.container.querySelector("iframe.embed-frame[title=Stats]") as HTMLIFrameElement | null;

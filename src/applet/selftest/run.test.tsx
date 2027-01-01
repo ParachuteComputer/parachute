@@ -901,4 +901,106 @@ describe("the self-test, from a start", () => {
     expect(proxyAllowedNow()).toBe(true);
     expect(view.queryByText(/The separate applet frame failed its self-test/)).toBeNull();
   }, 15_000);
+
+  it("reports a proxy weaker than the main result when the gate is closed (Claude N2)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    const { run } = await start();
+    const { SELFTEST_KEY } = await import("./gate");
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      origSetItem(k, v);
+    });
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    await passProxy();
+    expect(runState(run).last?.mode).toBe("sealed");
+    expect(runState(run).proxyLast?.mode).toBe("approved-code");
+    expect(runState(run).proxyCap).toBe("failed");
+    expect(run.gateNow()).toBe("closed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("sandbox proxy self-test failed"), expect.any(String));
+
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("The separate applet frame failed its self-test.")).toBeTruthy();
+    expect(screen.queryByText(/stay on/i)).toBeNull();
+    const list = screen.getByRole("list", { name: "Separate frame checks that failed" });
+    expect(list.querySelectorAll("li").length).toBeGreaterThan(0);
+    expect(list.textContent).toMatch(/WebRTC/i);
+  }, 15_000);
+
+  it("keeps the failing checks visible when sticky proxyCap remains failed after another window narrows the gate (Codex r1 N2)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    const { run } = await start();
+    const { SELFTEST_KEY, proxyAllowedNow } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    await passProxy();
+    expect(runState(run).last?.mode).toBe("sealed");
+    expect(runState(run).proxyLast?.mode).toBe("approved-code");
+    expect(runState(run).proxyCap).toBe("failed");
+
+    const approved = { ...JSON.parse(localStorage.getItem(SELFTEST_KEY)!), mode: "approved-code" };
+    act(() => {
+      localStorage.setItem(SELFTEST_KEY, JSON.stringify(approved));
+      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: JSON.stringify(approved) }));
+    });
+    expect(run.gateNow()).toBe("approved-code");
+    expect(proxyAllowedNow()).toBe(false);
+
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("The separate applet frame failed its self-test, so applets use the previous frame and stay on.")).toBeTruthy();
+    const list = screen.getByRole("list", { name: "Separate frame checks that failed" });
+    expect(list.querySelectorAll("li").length).toBeGreaterThan(0);
+    expect(list.textContent).toMatch(/WebRTC/i);
+  }, 15_000);
+});
+
+describe("proxyStatus", () => {
+  const check = (id: string, ok: boolean) => ({ id, label: id, ok });
+  const sealed = { pass: true, mode: "sealed" as const, checks: [check("webrtc", true), check("navTop", true)] };
+  const approved = { pass: true, mode: "approved-code" as const, checks: [check("webrtc", false), check("webrtcChild", false), check("navTop", true)] };
+  const failed = { pass: false, mode: "failed" as const, checks: [check("webrtc", false), check("navTop", false)] };
+  const runOf = (patch: Partial<{ running: boolean; proxyRunning: boolean; last: typeof sealed | typeof approved | typeof failed | null; proxyLast: typeof sealed | typeof approved | typeof failed | null; proxyCap: "failed" | null }>) => ({
+    running: false,
+    proxyRunning: false,
+    last: null,
+    proxyLast: null,
+    proxyCap: null,
+    ...patch,
+  });
+
+  it.each([
+    { name: "sealed live + sealed main + sealed proxy (healthy)", mode: "sealed" as const, run: runOf({ last: sealed, proxyLast: sealed }), allowed: true, bad: false, failed: [] },
+    { name: "sealed live + sealed main + no proxy run yet", mode: "sealed" as const, run: runOf({ last: sealed, proxyLast: null }), allowed: false, bad: false, failed: [] },
+    { name: "sealed live + sealed main + failed proxy", mode: "sealed" as const, run: runOf({ last: sealed, proxyLast: failed, proxyCap: "failed" }), allowed: false, bad: true, failed: ["webrtc", "navTop"] },
+    { name: "sealed live + sealed main + approved-code proxy", mode: "sealed" as const, run: runOf({ last: sealed, proxyLast: approved, proxyCap: "failed" }), allowed: false, bad: true, failed: ["webrtc", "webrtcChild"] },
+    { name: "approved-code live + approved-code main + approved-code proxy (healthy)", mode: "approved-code" as const, run: runOf({ last: approved, proxyLast: approved }), allowed: true, bad: false, failed: [] },
+    { name: "approved-code live + approved-code main + failed proxy (hides WebRTC)", mode: "approved-code" as const, run: runOf({ last: approved, proxyLast: failed, proxyCap: "failed" }), allowed: false, bad: true, failed: ["navTop"] },
+    { name: "approved-code live + sealed main + approved-code proxy + sticky proxyCap (Codex r1 N2)", mode: "approved-code" as const, run: runOf({ last: sealed, proxyLast: approved, proxyCap: "failed" }), allowed: false, bad: true, failed: ["webrtc", "webrtcChild"] },
+    { name: "approved-code live + sealed main + approved-code proxy + allowed", mode: "approved-code" as const, run: runOf({ last: sealed, proxyLast: approved, proxyCap: null }), allowed: true, bad: true, failed: ["webrtc", "webrtcChild"] },
+    { name: "sealed live + approved-code main + approved-code proxy (live stricter)", mode: "sealed" as const, run: runOf({ last: approved, proxyLast: approved }), allowed: false, bad: true, failed: ["webrtc", "webrtcChild"] },
+    { name: "approved-code live + approved-code main + approved-code proxy + runtime handshake failure", mode: "approved-code" as const, run: runOf({ last: approved, proxyLast: approved, proxyCap: "failed" }), allowed: false, bad: true, failed: [] },
+    { name: "sealed live + sealed main + sealed proxy + runtime handshake failure", mode: "sealed" as const, run: runOf({ last: sealed, proxyLast: sealed, proxyCap: "failed" }), allowed: false, bad: true, failed: [] },
+    { name: "closed live + sealed main + approved-code proxy (Claude N2)", mode: "closed" as const, run: runOf({ last: sealed, proxyLast: approved, proxyCap: "failed" }), allowed: false, bad: true, failed: ["webrtc", "webrtcChild"] },
+    { name: "closed live + sealed main + failed proxy", mode: "closed" as const, run: runOf({ last: sealed, proxyLast: failed, proxyCap: "failed" }), allowed: false, bad: true, failed: ["webrtc", "navTop"] },
+    { name: "closed live + failed main + failed proxy", mode: "closed" as const, run: runOf({ last: failed, proxyLast: failed, proxyCap: "failed" }), allowed: false, bad: true, failed: ["webrtc", "navTop"] },
+    { name: "closed live + failed main + sealed proxy", mode: "closed" as const, run: runOf({ last: failed, proxyLast: sealed }), allowed: false, bad: false, failed: [] },
+    { name: "closed live + approved-code main + failed proxy (hides WebRTC)", mode: "closed" as const, run: runOf({ last: approved, proxyLast: failed, proxyCap: "failed" }), allowed: false, bad: true, failed: ["navTop"] },
+    { name: "closed live + approved-code main + approved-code proxy", mode: "closed" as const, run: runOf({ last: approved, proxyLast: approved }), allowed: false, bad: false, failed: [] },
+    { name: "sealed live while main run is active", mode: "sealed" as const, run: runOf({ running: true, last: sealed, proxyLast: failed, proxyCap: "failed" }), allowed: false, bad: false, failed: [] },
+    { name: "sealed live while proxy run is active", mode: "sealed" as const, run: runOf({ proxyRunning: true, last: sealed, proxyLast: null }), allowed: false, bad: false, failed: [] },
+  ])("$name", async ({ mode, run, allowed, bad, failed: expectedIds }) => {
+    const { proxyStatus } = await import("./run");
+    const res = proxyStatus(mode, run, allowed);
+    expect(res.bad).toBe(bad);
+    expect(res.failed.map((c) => c.id)).toEqual(expectedIds);
+  });
 });
