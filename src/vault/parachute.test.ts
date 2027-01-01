@@ -43,9 +43,23 @@ group("describe", () => {
     const p = await describe("https://hub.example", answering(200, { issuer: "https://hub.example", account_mcp_endpoint: "https://evil.example/account/mcp", vault_url_template: "https://evil.example/{name}" }));
     expect(p.accountMcp).toBe("https://hub.example/account/mcp");
     expect(p.vaultTemplate).toBe("https://hub.example/vault/{name}");
-    // only Cloud may use its own domain
+    // only Cloud may use its own pinned vault host
     const q = await describe("https://hub.example", answering(200, { issuer: "https://hub.example", vault_url_template: "https://my.parachute.computer/vault/{name}" }));
     expect(q.vaultTemplate).toBe("https://hub.example/vault/{name}");
+  });
+  it("pins Cloud's bearer to the exact my.parachute.computer origin unless listed in bound_origins", async () => {
+    for (const bad of [
+      "https://evil.parachute.computer",
+      "https://sub.my.parachute.computer",
+      "https://my.parachute.computer:8443",
+      "http://my.parachute.computer",
+    ]) {
+      const p = await describe(CLOUD, answering(200, { issuer: CLOUD, door: "cloud", account_mcp_endpoint: `${bad}/account/mcp`, vault_url_template: `${bad}/vault/{name}` }));
+      expect(p.accountMcp, bad).toBe(`${CLOUD}/account/mcp`);
+      expect(p.vaultTemplate, bad).toBe(`${CLOUD}/vault/{name}`);
+    }
+    const ok = await describe(CLOUD, answering(200, { issuer: CLOUD, door: "cloud", bound_origins: [CLOUD, "https://alt.parachute.computer"], vault_url_template: "https://alt.parachute.computer/vault/{name}" }));
+    expect(ok.vaultTemplate).toBe("https://alt.parachute.computer/vault/{name}");
   });
   it("refuses a hub that names another issuer, and keeps an address that isn't https on the hub itself", async () => {
     await expect(describe("https://a.example", answering(200, { issuer: "https://b.example" }))).rejects.toThrow(/calls itself/);
