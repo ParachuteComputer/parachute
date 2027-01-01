@@ -110,6 +110,8 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps, opts
   const limiter = new RateLimiter(FRAME_LIMITS.perWindow, FRAME_LIMITS.windowMs);
   const now = deps.now ?? Date.now;
   let pending = 0;
+  let closed = false;
+  const send = (m: unknown) => { if (!closed) post(m); };
   // per vault, the frame's reads from the copy: the ones it is told of when the hub's answer differs
   // (made again when the vault's address changes, as vault/client.ts clientFor is)
   const readers = new Map<string, { at: string; reader: ReturnType<HostDeps["kept"]> }>();
@@ -212,25 +214,29 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps, opts
   };
   return {
     handle(data: unknown) {
+      if (closed) return;
       const req = parseRequest(data);
-      if ("error" in req) { if (req.id) post({ pf: PF, id: req.id, error: req.error }); return; }
-      if (pending >= FRAME_LIMITS.pending || !limiter.take(now())) { post({ pf: PF, id: req.id, error: "rate_limited" }); return; }
+      if ("error" in req) { if (req.id) send({ pf: PF, id: req.id, error: req.error }); return; }
+      if (pending >= FRAME_LIMITS.pending || !limiter.take(now())) { send({ pf: PF, id: req.id, error: "rate_limited" }); return; }
       pending++;
       run(req.method, req.params).finally(() => { pending--; }).then(
-        (result) => post({ pf: PF, id: req.id, result: result ?? null }),
-        (e: unknown) => post({ pf: PF, id: req.id, error: e instanceof Error && e.message === "not_allowed" ? "not_allowed" : deps.message(e, typeof (req.params as { vault?: unknown } | undefined)?.vault === "string" ? (req.params as { vault: string }).vault : undefined) }),
+        (result) => send({ pf: PF, id: req.id, result: result ?? null }),
+        (e: unknown) => send({ pf: PF, id: req.id, error: e instanceof Error && e.message === "not_allowed" ? "not_allowed" : deps.message(e, typeof (req.params as { vault?: unknown } | undefined)?.vault === "string" ? (req.params as { vault: string }).vault : undefined) }),
       );
     },
-    event<E extends keyof Events>(event: E, data: Events[E]) { post({ pf: PF, event, data }); },
+    event<E extends keyof Events>(event: E, data: Events[E]) { send({ pf: PF, event, data }); },
     /** The hub's answer to a read of `vault` (its path and query, readCache `onFresh`) differs from the copy: a read of a
      *  note or query the frame made from the copy is told to it. */
     fresh(vault: string, read: string) {
+      if (closed) return;
       if (!readers.get(vault)?.reader.reads.has(read)) return;
       let id: string | null = null;
       try { id = new URLSearchParams(read.slice(read.indexOf("?") + 1)).get("id"); } catch { /* not a read of one note */ }
-      if (id !== null) post({ pf: PF, event: "changed", data: { what: "note", vault, id } });
-      else post({ pf: PF, event: "changed", data: { what: "notes", vault } });
+      if (id !== null) send({ pf: PF, event: "changed", data: { what: "note", vault, id } });
+      else send({ pf: PF, event: "changed", data: { what: "notes", vault } });
     },
+    /** End this session: drop all pending replies and ignore further calls or events (token rotation, reload, stop). */
+    close() { closed = true; },
   };
 }
 export type FrameHostApi = ReturnType<typeof createFrameHost>;

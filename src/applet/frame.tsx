@@ -18,7 +18,7 @@ import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
 import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxySrc, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme } from "./sandboxTransport";
 import { proxyAllowedNow } from "./selftest/gate";
 
-const schemeOf = (t: Record<string, string>): ProxyScheme | undefined => (t.scheme === "light" || t.scheme === "dark" ? t.scheme : undefined);
+export const schemeOf = (t: Record<string, string>): ProxyScheme | undefined => (t.scheme === "light" || t.scheme === "dark" ? t.scheme : undefined);
 
 /** Shown in place of a frame whose navigation the host CSP had to block. */
 export const STOPPED_MESSAGE = "This applet tried to leave its sealed frame and was stopped.";
@@ -38,34 +38,31 @@ export const appletPage = (kind: CodeKind, content: string, js: string | null, n
 export const frameSrcDoc = (html: string, { page = true, sheet = false }: { page?: boolean; sheet?: boolean } = {}) =>
   buildSrcdoc(html, { kitSource: KIT_SOURCE, headExtra: frameHead(cssOf(tokensNow()), { page, ...(sheet ? { sheet: sheetCssNow() } : {}) }) });
 
-/**
- * The sealed-frame host, shared by the real frame and the self-test's frame.
- * It owns the session (only messages from this iframe's own window are read),
- * the `ready`/`theme` events, and a host-side listener for `frame-src`
- * violations: the host CSP is what stops a navigation, and a violation is the
- * evidence that something tried one. The real frame stops on a violation.
- * With `via` the document goes through the sandbox proxy (sandboxTransport.ts): the frame's `src` is the proxy's page,
- * the document is posted to it once its page has loaded, the document's messages and loads come back wrapped, and a
- * violation is the one the proxy's page saw, so it is this frame's own.
- */
-export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Resolved; ready?: unknown; stopOnViolation?: boolean; /** A `frame-src` refusal, and the address refused. */ onViolation?: (blocked: string) => void; onSession?: (s: Session | null) => void;
-  /** What the frame said of its run (report.ts): it stopped, or it drew. Checked here; a frame without a listener's is dropped. */ onReport?: (r: FrameReport) => void;
-  /** The look the frame gets (an embed's is narrower, embeds.ts `embedTokens`); the app's own by default. */ tokens?: () => Record<string, string>;
-  /** The person's stylesheet goes to this frame (an applet's own screen, whose srcdoc was made with `sheet: true`). */ sheet?: boolean;
-  /** The Look's own faces the srcdoc was made with (`frameSrcDoc`, made in the same moment; not an embed's, which
-   *  carries none): when they change, the Look's own go to the frame as a `fonts` event. */ fonts?: string;
-  /** Whether the frame is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean;
-  /** The sandbox proxy's origin (sandboxTransport.ts `useSandboxOrigin`), fixed for the frame's life: the document runs
-   *  there. None: it is the frame's srcdoc. */ via?: string | null }) {
-  const via = opts.via ?? null;
-  const frame = useRef<HTMLIFrameElement>(null);
-  const session = useRef<Session | null>(null);
-  // the document that loaded: the srcdoc itself, or through the proxy the token it was sent with
-  const loaded = useRef<string | null>(null);
+type ProxySessionState = { el: HTMLIFrameElement; src: string; token: string; doc: string | null; docToken: string | null; sent: boolean };
+
+/** Shared sandbox-proxy transport state machine for `useSealedFrame` (`AppletFrame`, `EmbedIframe`, `ProbeFrame`),
+ *  `FrameHost`, and `BarHost`. Owns session/token rotation, StrictMode/Suspense reconnect reloads, synchronous attempt
+ *  tracking for `useProxyHandshakeTimeout`, `px:ack` recording, `fromProxy` verification, and `px:scheme` updates. */
+export function useProxyTransport(opts: {
+  via: string | null;
+  srcDoc: string;
+  stopped?: boolean;
+  frame?: { current: HTMLIFrameElement | null };
+  id: string;
+  onReset?: () => void;
+  onBeforeSend?: () => void;
+}) {
+  const { via, srcDoc, stopped = false, id } = opts;
+  const ownFrame = useRef<HTMLIFrameElement>(null);
+  const frame = opts.frame ?? ownFrame;
+  const onResetRef = useRef(opts.onReset);
+  useLayoutEffect(() => { onResetRef.current = opts.onReset; }, [opts.onReset]);
+  const onBeforeSendRef = useRef(opts.onBeforeSend);
+  useLayoutEffect(() => { onBeforeSendRef.current = opts.onBeforeSend; }, [opts.onBeforeSend]);
   // through the proxy: the single live session minted on each verified proxy load (null whenever reset or mismatched).
   // `docToken` is minted per sent document, drives the RPC session effect so token rotation tears down pending calls
   // even when srcDoc is unchanged, and `sent` marks whether `loadInProxy` has already been posted to this proxy load.
-  const proxySession = useRef<{ el: HTMLIFrameElement; src: string; token: string; doc: string | null; docToken: string | null; sent: boolean } | null>(null);
+  const proxySession = useRef<ProxySessionState | null>(null);
   const [docToken, setDocToken] = useState<string | null>(null);
   const [proxyAttempt, setProxyAttempt] = useState(0);
   // Monotonically incremented synchronously on every attempt start and effect cleanup so timer callbacks and their
@@ -83,23 +80,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const sessionTokenRef = useRef<string | null>(null);
   const ackedTokenRef = useRef<string | null>(null);
   const mounted = useRef(true);
-  const [answered, setAnswered] = useState(false);
   const sends = useRef(0);
-  const readyRef = useRef(opts.ready);
-  useLayoutEffect(() => { readyRef.current = opts.ready; }, [opts.ready]);
-  const onViolationRef = useRef(opts.onViolation);
-  useLayoutEffect(() => { onViolationRef.current = opts.onViolation; }, [opts.onViolation]);
-  const onSessionRef = useRef(opts.onSession);
-  useLayoutEffect(() => { onSessionRef.current = opts.onSession; }, [opts.onSession]);
-  const onReportRef = useRef(opts.onReport);
-  useLayoutEffect(() => { onReportRef.current = opts.onReport; }, [opts.onReport]);
-  // stopped because this frame tried to leave ("named"), or because something on the page did and no one frame could be
-  // named ("unnamed")
-  const [stopped, setStopped] = useState<false | "named" | "unnamed">(false);
-  // which frame this is, for telling whose navigation a violation was (violations.ts)
-  const id = useRef(`f${Math.random().toString(36).slice(2)}`);
-  const tokensRef = useRef(opts.tokens ?? tokensNow);
-  useLayoutEffect(() => { tokensRef.current = opts.tokens ?? tokensNow; }, [opts.tokens]);
   // The frame gets its document only once the session is listening: a document that posts while parsing
   // (WebKit loads srcdoc synchronously on mount) would otherwise talk to nobody. `sessionDocRef` tracks the active
   // session effect so the proxy does not send before its message listener is attached; `onLoad` reads the committed
@@ -108,13 +89,11 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const sessionDocRef = useRef<string | null>(null);
   const resetProxy = useCallback(() => {
     proxySession.current = null;
-    loaded.current = null;
     attemptLoadedRef.current = false;
-    session.current?.close();
     sessionTokenRef.current = null;
     ackedTokenRef.current = null;
     setDocToken(null);
-    setAnswered(false);
+    onResetRef.current?.();
   }, []);
   const liveProxy = useCallback(() => {
     const s = proxySession.current;
@@ -125,12 +104,11 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       return null;
     }
     return s;
-  }, [via, resetProxy]);
+  }, [via, frame, resetProxy]);
   // Track mount state in a layout effect. Cleanup runs on Suspense hide, unmount, and StrictMode's simulated unmount:
   // end any proxy session immediately so nothing sent or received while hidden carries over, and on setup after a
   // cleanup always reload sandbox.html from scratch so the document restarts under a fresh token.
   const reconnectPending = useRef(false);
-  const { srcDoc, router, grant, stopOnViolation } = opts;
   const prevProxyInputs = useRef<{ via: string | null; srcDoc: string } | null>(null);
   useLayoutEffect(() => {
     const prev = prevProxyInputs.current;
@@ -157,15 +135,13 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         resetProxy();
       } else {
         if (s) { s.doc = null; s.docToken = null; s.sent = false; }
-        loaded.current = null;
-        session.current?.close();
         sessionTokenRef.current = null;
         ackedTokenRef.current = null;
         setDocToken(null);
-        setAnswered(false);
+        onResetRef.current?.();
       }
     }
-  }, [via, srcDoc, resetProxy, startAttempt]);
+  }, [via, srcDoc, frame, resetProxy, startAttempt]);
   useLayoutEffect(() => {
     mounted.current = true;
     if (reconnectPending.current) {
@@ -186,7 +162,151 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         resetProxy();
       }
     };
-  }, [resetProxy, startAttempt]);
+  }, [frame, resetProxy, startAttempt]);
+  useLayoutEffect(() => {
+    if (via) attemptLoadedRef.current = false;
+  }, [via, stopped]);
+  const armSession = useCallback((doc: string) => {
+    sessionDocRef.current = doc;
+    setArmed(doc);
+  }, []);
+  const disarmSession = useCallback(() => {
+    sessionDocRef.current = null;
+  }, []);
+  /** Through the proxy: mint a document token once the proxy page has loaded and the session effect is armed; the
+   *  session effect posts `loadInProxy` once its message listener for that token is attached. */
+  const sendDoc = useCallback((doc: string) => {
+    const live = liveProxy();
+    if (!live || sessionDocRef.current !== doc) return;
+    if (live.doc === doc && live.docToken !== null) return;
+    onBeforeSendRef.current?.();
+    const nextToken = `${live.token}.${++sends.current}`;
+    live.doc = doc;
+    live.docToken = nextToken;
+    live.sent = false;
+    sessionTokenRef.current = nextToken;
+    ackedTokenRef.current = null;
+    setDocToken(nextToken);
+  }, [liveProxy]);
+  useEffect(() => { if (via && armed === srcDoc) sendDoc(srcDoc); }, [via, armed, srcDoc, sendDoc]);
+  const onProxyLoad = useCallback((el: HTMLIFrameElement) => {
+    if (!via || !mounted.current) return;
+    const expected = proxySrc(via);
+    if (el.getAttribute("src") !== expected) {
+      resetProxy();
+      return;
+    }
+    const isReload = attemptLoadedRef.current;
+    // Bump attemptRef synchronously before closing the session or rotating the token in sendDoc.
+    if (isReload) startAttempt(true);
+    else attemptLoadedRef.current = true;
+    proxySession.current = null;
+    sessionTokenRef.current = null;
+    ackedTokenRef.current = null;
+    setDocToken(null);
+    onResetRef.current?.();
+    proxySession.current = { el, src: expected, token: `${id}.${++sends.current}`, doc: null, docToken: null, sent: false };
+    sendDoc(srcDoc);
+  }, [via, srcDoc, id, sendDoc, resetProxy, startAttempt]);
+  const readMessage = useCallback((e: MessageEvent, activeToken: string | null): ReturnType<typeof fromProxy> => {
+    const live = liveProxy();
+    const note = live && live.doc === srcDoc && activeToken !== null && live.docToken === activeToken ? fromProxy(e, live.el, activeToken) : null;
+    if (!note) return null;
+    if (note.px === "ack") {
+      markProxyAnswered();
+      ackedTokenRef.current = note.token;
+    } else if (note.px !== "violation" || note.directive.startsWith("frame-src")) {
+      markProxyAnswered();
+    }
+    return note;
+  }, [liveProxy, srcDoc]);
+  const postTo = useCallback((activeToken: string | null, data: unknown) => {
+    const live = liveProxy();
+    if (live && live.doc === srcDoc && activeToken !== null && live.docToken === activeToken) toProxy(live.el, data);
+  }, [liveProxy, srcDoc]);
+  const deliverDoc = useCallback((activeToken: string | null, scheme?: ProxyScheme) => {
+    const live = liveProxy();
+    if (via && activeToken !== null && live && live.doc === srcDoc && live.docToken === activeToken && !live.sent) {
+      live.sent = true;
+      loadInProxy(live.el, srcDoc, activeToken, scheme);
+    }
+  }, [via, liveProxy, srcDoc]);
+  const sendScheme = useCallback((scheme: ProxyScheme) => {
+    const live = liveProxy();
+    if (live) setProxyScheme(live.el, scheme);
+  }, [liveProxy]);
+  return {
+    frame,
+    src: via ? proxySrc(via) : undefined,
+    armed,
+    docToken,
+    sessionTokenRef,
+    ackedTokenRef,
+    attemptRef,
+    proxyAttempt,
+    resetProxy,
+    liveProxy,
+    armSession,
+    disarmSession,
+    onProxyLoad,
+    readMessage,
+    postTo,
+    deliverDoc,
+    sendScheme,
+  };
+}
+
+/**
+ * The sealed-frame host, shared by the real frame and the self-test's frame.
+ * It owns the session (only messages from this iframe's own window are read),
+ * the `ready`/`theme` events, and a host-side listener for `frame-src`
+ * violations: the host CSP is what stops a navigation, and a violation is the
+ * evidence that something tried one. The real frame stops on a violation.
+ * With `via` the document goes through the sandbox proxy (sandboxTransport.ts): the frame's `src` is the proxy's page,
+ * the document is posted to it once its page has loaded, the document's messages and loads come back wrapped, and a
+ * violation is the one the proxy's page saw, so it is this frame's own.
+ */
+export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Resolved; ready?: unknown; stopOnViolation?: boolean; /** A `frame-src` refusal, and the address refused. */ onViolation?: (blocked: string) => void; onSession?: (s: Session | null) => void;
+  /** What the frame said of its run (report.ts): it stopped, or it drew. Checked here; a frame without a listener's is dropped. */ onReport?: (r: FrameReport) => void;
+  /** The look the frame gets (an embed's is narrower, embeds.ts `embedTokens`); the app's own by default. */ tokens?: () => Record<string, string>;
+  /** The person's stylesheet goes to this frame (an applet's own screen, whose srcdoc was made with `sheet: true`). */ sheet?: boolean;
+  /** The Look's own faces the srcdoc was made with (`frameSrcDoc`, made in the same moment; not an embed's, which
+   *  carries none): when they change, the Look's own go to the frame as a `fonts` event. */ fonts?: string;
+  /** Whether the frame is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean;
+  /** The sandbox proxy's origin (sandboxTransport.ts `useSandboxOrigin`), fixed for the frame's life: the document runs
+   *  there. None: it is the frame's srcdoc. */ via?: string | null }) {
+  const via = opts.via ?? null;
+  const frame = useRef<HTMLIFrameElement>(null);
+  const session = useRef<Session | null>(null);
+  // the document that loaded: the srcdoc itself, or through the proxy the token it was sent with
+  const loaded = useRef<string | null>(null);
+  const [answered, setAnswered] = useState(false);
+  const readyRef = useRef(opts.ready);
+  useLayoutEffect(() => { readyRef.current = opts.ready; }, [opts.ready]);
+  const onViolationRef = useRef(opts.onViolation);
+  useLayoutEffect(() => { onViolationRef.current = opts.onViolation; }, [opts.onViolation]);
+  const onSessionRef = useRef(opts.onSession);
+  useLayoutEffect(() => { onSessionRef.current = opts.onSession; }, [opts.onSession]);
+  const onReportRef = useRef(opts.onReport);
+  useLayoutEffect(() => { onReportRef.current = opts.onReport; }, [opts.onReport]);
+  // stopped because this frame tried to leave ("named"), or because something on the page did and no one frame could be
+  // named ("unnamed")
+  const [stopped, setStopped] = useState<false | "named" | "unnamed">(false);
+  // which frame this is, for telling whose navigation a violation was (violations.ts)
+  const id = useRef(`f${Math.random().toString(36).slice(2)}`);
+  const tokensRef = useRef(opts.tokens ?? tokensNow);
+  useLayoutEffect(() => { tokensRef.current = opts.tokens ?? tokensNow; }, [opts.tokens]);
+  const { srcDoc, router, grant, stopOnViolation } = opts;
+  const proxy = useProxyTransport({
+    via,
+    srcDoc,
+    stopped: !!stopped,
+    frame,
+    id: id.current,
+    onReset: () => { loaded.current = null; session.current?.close(); setAnswered(false); },
+    onBeforeSend: () => { session.current?.close(); },
+  });
+  const { docToken, resetProxy, liveProxy, armSession, disarmSession, onProxyLoad, readMessage, postTo, deliverDoc, sendScheme, armed, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = proxy;
   const sheetRef = useRef(!!opts.sheet);
   useLayoutEffect(() => { sheetRef.current = !!opts.sheet; }, [opts.sheet]);
   // the Look's own faces the document was made with, and those sent to it since beyond them ("" while they are the
@@ -222,25 +342,19 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   }, [sendFonts, via, srcDoc]);
 
   useEffect(() => { setStopped(false); }, [srcDoc, router, grant, stopOnViolation]);
-  useLayoutEffect(() => {
-    if (via) attemptLoadedRef.current = false;
-  }, [via, stopped]);
 
   useEffect(() => {
     const activeToken = via ? docToken : null;
     // targetOrigin must be "*": a sandboxed srcdoc frame's origin is opaque (and so is the proxy's frame)
     const post = via
-      ? (m: unknown) => {
-          const live = liveProxy();
-          if (live && live.doc === srcDoc && activeToken !== null && live.docToken === activeToken) toProxy(live.el, m);
-        }
+      ? (m: unknown) => postTo(activeToken, m)
       : (m: unknown) => frame.current?.contentWindow?.postMessage(m, "*");
     const s = via && activeToken === null ? null : createSession({ post, router, grant });
     session.current = s;
     onSessionRef.current?.(s);
     // The frame can finish loading before this effect runs (WebKit does): tell a late session it is ready. Through the
     // proxy: the document it was last sent has loaded, and it is still this one (only the session is new).
-    sessionDocRef.current = srcDoc;
+    armSession(srcDoc);
     const liveAtMount = via ? liveProxy() : null;
     if (s && (via ? liveAtMount !== null && activeToken !== null && loaded.current === activeToken && liveAtMount.doc === srcDoc && liveAtMount.docToken === activeToken : loaded.current === srcDoc)) { sendFonts(s, false, srcDoc); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
     // a frame-src violation: through the proxy, this frame's own (its proxy's page saw it); on the page, any frame's
@@ -259,30 +373,22 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       if (!s) return;
       let data: unknown;
       if (via) {
-        const live = liveProxy();
-        const note = live && live.doc === srcDoc && activeToken !== null && live.docToken === activeToken ? fromProxy(e, live.el, activeToken) : null;
-        if (!note || !live) return;
+        const note = readMessage(e, activeToken);
+        if (!note) return;
         // its page refusing something of its own is not the document taken; a navigation refused is
-        if (note.px === "ack") {
-          markProxyAnswered();
-          ackedTokenRef.current = note.token;
-          return;
-        }
+        if (note.px === "ack") return;
         if (note.px === "load") {
-          markProxyAnswered();
           setAnswered(true);
           docLoaded(note.token);
           return;
         }
         if (note.px === "violation") {
           if (note.directive.startsWith("frame-src")) {
-            markProxyAnswered();
             setAnswered(true);
             violated(true, note.blockedURI);
           }
           return;
         }
-        markProxyAnswered();
         setAnswered(true);
         data = note.data;
       } else {
@@ -300,15 +406,11 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     window.addEventListener("message", onMessage);
     // through the proxy the page's own violations are other frames' (this one's come from its proxy)
     if (!via) document.addEventListener("securitypolicyviolation", onViolation);
-    setArmed(srcDoc);
     // Deliver the document only once the RPC session and message listener for activeToken are attached.
-    if (via && activeToken !== null && liveAtMount && liveAtMount.doc === srcDoc && liveAtMount.docToken === activeToken && !liveAtMount.sent) {
-      liveAtMount.sent = true;
-      loadInProxy(liveAtMount.el, srcDoc, activeToken, schemeOf(tokensRef.current()));
-    }
+    let schemeSent = schemeOf(tokensRef.current());
+    if (via) deliverDoc(activeToken, schemeSent);
     // the look changed (the person's theme record, or the device's light/dark): sent only when the tokens did
     let sent = JSON.stringify(tokensRef.current());
-    let schemeSent = schemeOf(tokensRef.current());
     // and the stylesheet, to a frame that takes one: sent only when it changed
     let sheetSent = sheetRef.current ? sheetCssNow() : "";
     const offTheme = subscribeTheme(() => {
@@ -318,61 +420,24 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       const t = tokensRef.current(), now = JSON.stringify(t);
       const scheme = schemeOf(t);
       if (via && scheme && scheme !== schemeSent) {
-        const live = liveProxy();
-        if (live) { schemeSent = scheme; setProxyScheme(live.el, scheme); }
+        schemeSent = scheme;
+        sendScheme(scheme);
       }
       if (now !== sent) { sent = now; s.sendEvent("theme", t); }
       if (!sheetRef.current) return;
       const sheet = sheetCssNow();
       if (sheet !== sheetSent) { sheetSent = sheet; s.sendEvent("sheet", sheet); }
     });
-    return () => { sessionDocRef.current = null; s?.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
-  }, [srcDoc, router, grant, stopOnViolation, via, docToken, docLoaded, resetProxy, liveProxy]);
-
-  /** Through the proxy: mint a document token once the proxy page has loaded and the session effect is armed; the
-   *  session effect posts `loadInProxy` once its message listener for that token is attached. */
-  const sendDoc = useCallback((doc: string) => {
-    const live = liveProxy();
-    if (!live || sessionDocRef.current !== doc) return;
-    if (live.doc === doc && live.docToken !== null) return;
-    session.current?.close();
-    const nextToken = `${live.token}.${++sends.current}`;
-    live.doc = doc;
-    live.docToken = nextToken;
-    live.sent = false;
-    sessionTokenRef.current = nextToken;
-    ackedTokenRef.current = null;
-    setDocToken(nextToken);
-  }, [liveProxy]);
-  useEffect(() => { if (via && armed === srcDoc) sendDoc(srcDoc); }, [via, armed, srcDoc, sendDoc]);
+    return () => { disarmSession(); s?.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
+  }, [srcDoc, router, grant, stopOnViolation, via, docToken, docLoaded, resetProxy, liveProxy, armSession, disarmSession, readMessage, postTo, deliverDoc, sendScheme]);
 
   const onLoad = useCallback((e: SyntheticEvent<HTMLIFrameElement>) => {
     const el = e.currentTarget;
     // through the proxy this is its page (the document's own loads come as messages)
-    if (via) {
-      if (!mounted.current) return;
-      const expected = proxySrc(via);
-      if (el.getAttribute("src") !== expected) {
-        resetProxy();
-        return;
-      }
-      const isReload = attemptLoadedRef.current;
-      // Bump attemptRef synchronously before closing the session or rotating the token in sendDoc.
-      if (isReload) startAttempt(true);
-      else attemptLoadedRef.current = true;
-      session.current?.close();
-      loaded.current = null;
-      sessionTokenRef.current = null;
-      ackedTokenRef.current = null;
-      setDocToken(null);
-      setAnswered(false);
-      proxySession.current = { el, src: expected, token: `${id.current}.${++sends.current}`, doc: null, docToken: null, sent: false };
-      sendDoc(srcDoc);
-      return;
-    }
+    if (via) { onProxyLoad(el); return; }
     if (el.getAttribute("srcdoc") !== srcDoc) return;
     docLoaded(srcDoc);
-  }, [via, srcDoc, sendDoc, docLoaded, resetProxy, startAttempt]);
+  }, [via, srcDoc, onProxyLoad, docLoaded]);
   /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */
   const fromFrame = useCallback((e: MessageEvent): { data: unknown } | null => {
     if (via) {
@@ -383,7 +448,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     }
     return e.source !== null && e.source === frame.current?.contentWindow ? { data: e.data } : null;
   }, [via, srcDoc, docToken, liveProxy]);
-  return { frame, stopped, onLoad, fromFrame, srcDoc: !via && armed === srcDoc ? srcDoc : undefined, src: via ? proxySrc(via) : undefined,
+  return { frame, stopped, onLoad, fromFrame, srcDoc: !via && armed === srcDoc ? srcDoc : undefined, src,
     /** Through the proxy: it has answered (its page runs, and took a document). */ answered,
     /** Through the proxy: live session token ref updated synchronously with rotation/reset. */ sessionTokenRef,
     /** Through the proxy: latest token acknowledged by sandbox.js via `px:ack` (updated synchronously before applet code runs). */ ackedTokenRef,
@@ -391,10 +456,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     /** Through the proxy: increments when a replacement document triggers a fresh proxy navigation or a subsequent proxy load starts a new session. */ proxyAttempt };
 }
 
-/** Pick the sandbox proxy transport once per host mount (`AppletFrame`, `EmbedIframe`). Returns `undefined` briefly
- *  only when `proxyAllowedNow()` is true while `sandbox_origin` is still resolving; once latched to an origin or `null`,
- *  later verdict changes never reload a running host or clear `stopped`. Only `fallback()` (handshake timeout) switches
- *  a latched proxy mount to `srcdoc`. */
+/** Pick the sandbox proxy transport once per host mount (`AppletFrame`, `EmbedIframe`, `FrameHost`, `BarHost`). Returns
+ *  `undefined` briefly only when `proxyAllowedNow()` is true while `sandbox_origin` is still resolving; once latched to
+ *  an origin or `null`, later verdict changes never reload a running host or clear `stopped`. Only `fallback()`
+ *  (handshake timeout) switches a latched proxy mount to `srcdoc`. */
 export function useHostProxyOrigin(): { via: string | null | undefined; fallback: () => void } {
   const origin = useSandboxOrigin();
   const [via, setVia] = useState<string | null | undefined>(() => {

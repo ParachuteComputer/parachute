@@ -15,7 +15,8 @@ function directives(csp: string): Map<string, string[]> & { repeated: string[] }
 
 /** What the frame's content policy must say: nothing loads from anywhere (no network, no frames, no forms, no base),
  *  scripts and styles only inline, never eval; pictures, sound and faces only from data: and blob:. */
-export function frameCspFindings(csp: string): string[] {
+export function frameCspFindings(csp: string, opts: { requireMedia?: boolean } = {}): string[] {
+  const { requireMedia = true } = opts;
   const d = directives(csp), out: string[] = d.repeated.map((n) => `${n} is said twice (the first counts)`);
   const only = (name: string, allowed: readonly string[]) => {
     const v = d.get(name);
@@ -26,7 +27,8 @@ export function frameCspFindings(csp: string): string[] {
   for (const n of ["connect-src", "frame-src", "form-action", "base-uri"]) only(n, ["'none'"]);
   only("script-src", ["'unsafe-inline'"]);
   only("style-src", ["'unsafe-inline'"]);
-  for (const n of ["img-src", "media-src"]) only(n, ["data:", "blob:"]);
+  only("img-src", ["data:", "blob:"]);
+  if (requireMedia || d.has("media-src")) only("media-src", requireMedia ? ["data:", "blob:"] : ["'none'"]);
   only("font-src", ["data:"]);
   // a directive not named above falls back to default-src only if it is absent: one named with a source widens it
   for (const [n, v] of d) if (!["default-src", "connect-src", "frame-src", "form-action", "base-uri", "script-src", "style-src", "img-src", "media-src", "font-src"].includes(n) && !(v.length === 1 && v[0] === "'none'")) out.push(`${n} ${v.join(" ")} widens default-src 'none'`);

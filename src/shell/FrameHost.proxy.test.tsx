@@ -1,0 +1,581 @@
+// @vitest-environment jsdom
+// Proxy routing, handshake timeout, fallback, violation stop, CSP meta, and RPC token-isolation tests for FrameHost and
+// BarHost (src/shell/FrameHost.tsx).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import type { BarState } from "../bridge/protocol";
+import type { GateMode, ProxyResult } from "../applet/selftest/gate";
+import { proxySrc } from "../applet/sandboxTransport";
+import { FRAME_DOC_CSP } from "./frameDoc";
+import { saveVault, type VaultRecord } from "../vault/store";
+import { dropAllKept } from "../vault/readCache";
+
+const shell = vi.hoisted(() => ({ origin: null as string | null }));
+const inShell = (on: boolean) => {
+  if (on) (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  else delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+};
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn((cmd: string) => (cmd === "sandbox_origin" ? Promise.resolve(shell.origin) : Promise.resolve(null))),
+}));
+vi.mock("virtual:frame-kit", () => ({ default: { js: "", css: "" } }));
+
+const PROXY = "http://127.0.0.1:43210";
+const OUT = "http://127.0.0.1:59999";
+const VERSION = "1.0.0-test";
+const RUNTIME = "wry-test";
+const BAR_STATE: BarState = {
+  here: "/",
+  layout: "strip",
+  places: [
+    { href: "/", name: "Notes", glyph: "✎", count: 0, current: true },
+    { href: "/v/home/a/r1", name: "Recipes", glyph: "❀", count: 2, current: false },
+  ],
+};
+
+type Posted = { msg: unknown; target: string };
+function recordPosts(win: Window) {
+  const seen: Posted[] = [];
+  vi.spyOn(win, "postMessage").mockImplementation(((msg: unknown, target: string) => {
+    seen.push({ msg, target });
+  }) as typeof window.postMessage);
+  return seen;
+}
+const lastLoad = (seen: Posted[]) =>
+  seen.map((p) => p.msg as { px?: string; token?: string; srcdoc?: string; scheme?: string }).filter((m) => m.px === "load").at(-1);
+const from = (source: Window, data: unknown, origin = "null") =>
+  act(() => { window.dispatchEvent(new MessageEvent("message", { data, source, origin })); });
+
+async function seedPass(mode: GateMode, proxy?: ProxyResult, opts: { proxyCap?: "failed" | null; running?: boolean; proxyRunning?: boolean } = {}) {
+  const { platformName, setProxyRunFacts, storeSelfTest } = await import("../applet/selftest/gate");
+  const platform = platformName(navigator.userAgent);
+  storeSelfTest({
+    platform,
+    passedAt: new Date().toISOString(),
+    appVersion: VERSION,
+    userAgent: navigator.userAgent,
+    mode,
+    runtime: RUNTIME,
+  });
+  setProxyRunFacts({
+    platform,
+    version: VERSION,
+    runtime: RUNTIME,
+    gateCap: null,
+    proxyCap: opts.proxyCap ?? null,
+    running: opts.running ?? false,
+    proxyRunning: opts.proxyRunning ?? false,
+    proxyMode: proxy ?? null,
+  });
+}
+
+async function mountFrameHost(opts: { js?: string; from?: "built-in" | "vault"; preview?: boolean; shown?: boolean; onFailed?: (why: string, persist: boolean) => void } = {}) {
+  const mod = await import("./FrameHost");
+  const onFailed = opts.onFailed ?? vi.fn();
+  const view = render(
+    <MemoryRouter initialEntries={["/"]}>
+      <mod.default js={opts.js ?? "export default function Frame() { return null; }"} from={opts.from ?? "vault"} preview={opts.preview ?? false} shown={opts.shown ?? true} onFailed={onFailed} />
+    </MemoryRouter>,
+  );
+  return { ...view, onFailed, mod };
+}
+
+async function mountBarHost(opts: { hash?: string; js?: string; state?: BarState; onFailed?: (why: string, persist: boolean) => void } = {}) {
+  const mod = await import("./FrameHost");
+  const onFailed = opts.onFailed ?? vi.fn();
+  const view = render(
+    <MemoryRouter initialEntries={["/"]}>
+      <mod.BarHost hash={opts.hash ?? "tsx:bar1"} js={opts.js ?? "export function Bar() { return null; }"} imports={[]} state={opts.state ?? BAR_STATE} onFailed={onFailed} />
+    </MemoryRouter>,
+  );
+  return { ...view, onFailed, mod };
+}
+
+async function waitForProxyIframe(container: HTMLElement, selector: string) {
+  return waitFor(() => {
+    const f = container.querySelector<HTMLIFrameElement>(selector);
+    if (!f?.getAttribute("src")) throw new Error(`waiting for proxy src on ${selector}`);
+    return f;
+  });
+}
+
+async function proxyHandshake(frame: HTMLIFrameElement, opts: { sendLoad?: boolean; sendHello?: boolean } = {}) {
+  const seen = recordPosts(frame.contentWindow!);
+  act(() => { frame.dispatchEvent(new Event("load")); });
+  const load = lastLoad(seen);
+  if (!load?.token) throw new Error("expected px:load with token");
+  await from(frame.contentWindow!, { px: "ack", token: load.token });
+  if (opts.sendLoad !== false) await from(frame.contentWindow!, { px: "load", token: load.token });
+  if (opts.sendHello !== false) await from(frame.contentWindow!, { px: "msg", token: load.token, data: { pf: 1, hello: 1 } });
+  return { seen, load };
+}
+
+const seedVault = (): VaultRecord => saveVault({
+  issuer: "https://hub.example",
+  vault: "home",
+  tokenEndpoint: "https://hub.example/oauth/token",
+  clientId: "c",
+  accessToken: "secret-tok",
+  scope: "vault:home:read vault:home:write",
+  addedAt: "2026-12-01T00:00:00Z",
+});
+
+beforeEach(() => {
+  vi.resetModules();
+  localStorage.clear();
+  dropAllKept();
+  inShell(false);
+  shell.origin = null;
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+});
+afterEach(() => {
+  cleanup();
+  dropAllKept();
+  localStorage.clear();
+  Reflect.deleteProperty(navigator, "userActivation");
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000 }, () => {
+  it("loads FrameHost through the proxy with FRAME_DOC_CSP and exchanges events and RPC", async () => {
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    seedVault();
+    const { container } = await mountFrameHost({ js: "// frame-marker" });
+    const frame = await waitForProxyIframe(container, "iframe.app-frame");
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+
+    const { seen, load } = await proxyHandshake(frame);
+    expect(load.srcdoc).toContain(`<meta http-equiv="Content-Security-Policy" content="${FRAME_DOC_CSP}">`);
+    expect(load.srcdoc!.indexOf(FRAME_DOC_CSP)).toBeLessThan(load.srcdoc!.indexOf("// frame-marker"));
+    expect(seen.every((p) => p.target === "*")).toBe(true);
+    expect(seen.map((p) => p.msg)).toContainEqual({ px: "msg", data: expect.objectContaining({ pf: 1, event: "location" }) });
+    expect(seen.map((p) => p.msg)).toContainEqual({ px: "msg", data: expect.objectContaining({ pf: 1, event: "theme" }) });
+
+    await from(frame.contentWindow!, { px: "msg", token: load.token, data: { pf: 1, id: "v1", method: "vaults.list", params: {} } });
+    await waitFor(() =>
+      expect(seen.map((p) => p.msg)).toContainEqual({
+        px: "msg",
+        data: expect.objectContaining({ pf: 1, id: "v1", result: expect.arrayContaining([expect.objectContaining({ vault: "home" })]) }),
+      }),
+    );
+  });
+
+  it("loads BarHost through the proxy with FRAME_DOC_CSP, handles hello/bar/beat, and allows nav.go only on a tap", async () => {
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("approved-code", "approved-code");
+    const { container } = await mountBarHost({ js: "// bar-marker" });
+    const frame = await waitForProxyIframe(container, 'iframe[data-frame="bar"]');
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+
+    const { seen, load } = await proxyHandshake(frame);
+    expect(load.srcdoc).toContain(`<meta http-equiv="Content-Security-Policy" content="${FRAME_DOC_CSP}">`);
+    expect(load.srcdoc).toContain('class="parachute-bar-slot"');
+    expect(load.srcdoc!.indexOf(FRAME_DOC_CSP)).toBeLessThan(load.srcdoc!.indexOf("// bar-marker"));
+    expect(seen.map((p) => p.msg)).toContainEqual({ px: "msg", data: expect.objectContaining({ pf: 1, event: "bar", data: BAR_STATE }) });
+
+    // nav.go without tap is refused; with tap and focus succeeds.
+    frame.getClientRects = () => [new DOMRect(0, 0, 300, 56)] as unknown as DOMRectList;
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: false }, configurable: true });
+    await from(frame.contentWindow!, { px: "msg", token: load.token, data: { pf: 1, id: "g0", method: "nav.go", params: { to: "/v/home/a/r1" } } });
+    await waitFor(() =>
+      expect(seen.map((p) => p.msg)).toContainEqual({ px: "msg", data: { pf: 1, id: "g0", error: "not_allowed" } }),
+    );
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+    frame.focus();
+    await from(frame.contentWindow!, { px: "msg", token: load.token, data: { pf: 1, id: "g1", method: "nav.go", params: { to: "/v/home/a/r1" } } });
+    await waitFor(() =>
+      expect(seen.map((p) => p.msg)).toContainEqual({ px: "msg", data: { pf: 1, id: "g1", result: null } }),
+    );
+  });
+
+  it.each([
+    ["web build (not in shell)", false, PROXY, "sealed", "sealed", false],
+    ["no sandbox origin", true, null, "sealed", "sealed", false],
+    ["proxy never recorded", true, PROXY, "sealed", undefined, false],
+    ["proxy failed", true, PROXY, "sealed", "failed", false],
+    ["proxy weaker than srcdoc", true, PROXY, "sealed", "approved-code", false],
+    ["proxy probe still running", true, PROXY, "sealed", "sealed", true],
+  ] as const)("keeps srcdoc on both FrameHost and BarHost when %s", async (_label, shellOn, origin, mode, proxy, proxyRunning) => {
+    inShell(shellOn);
+    shell.origin = origin;
+    await seedPass(mode, proxy, { proxyRunning });
+    const fh = await mountFrameHost();
+    const bh = await mountBarHost();
+    await waitFor(() => {
+      const f = fh.container.querySelector<HTMLIFrameElement>("iframe.app-frame");
+      const b = bh.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]');
+      expect(f).not.toBeNull();
+      expect(b).not.toBeNull();
+      expect(f!.getAttribute("src")).toBeNull();
+      expect(f!.hasAttribute("srcdoc")).toBe(true);
+      expect(b!.getAttribute("src")).toBeNull();
+      expect(b!.hasAttribute("srcdoc")).toBe(true);
+    });
+  });
+
+  it("picks transport once per mount: later verdict changes never reload running hosts or clear stopped", async () => {
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const fh = await mountFrameHost();
+    const bh = await mountBarHost();
+    const f = await waitForProxyIframe(fh.container, "iframe.app-frame");
+    const b = await waitForProxyIframe(bh.container, 'iframe[data-frame="bar"]');
+    const { load: fLoad } = await proxyHandshake(f);
+    await proxyHandshake(b);
+
+    // Flip window verdict to failed: already-mounted hosts stay on the proxy.
+    await seedPass("sealed", "failed", { proxyCap: "failed" });
+    expect(fh.container.querySelector("iframe.app-frame")).toBe(f);
+    expect(bh.container.querySelector('iframe[data-frame="bar"]')).toBe(b);
+    expect(f.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(b.getAttribute("src")).toBe(proxySrc(PROXY));
+
+    // A violation stops FrameHost; restoring the proxy verdict does not clear stopped.
+    await from(f.contentWindow!, { px: "violation", token: fLoad.token, directive: "frame-src", blockedURI: OUT });
+    expect(fh.container.querySelector("iframe.app-frame")).toBeNull();
+    expect(fh.container.textContent).toContain("This frame tried to leave its sealed frame and was stopped.");
+    await seedPass("sealed", "sealed");
+    expect(fh.container.querySelector("iframe.app-frame")).toBeNull();
+
+    // A newly mounted host sees the failed verdict when set.
+    await seedPass("sealed", "failed", { proxyCap: "failed" });
+    const fh2 = await mountFrameHost();
+    await waitFor(() => {
+      const el = fh2.container.querySelector<HTMLIFrameElement>("iframe.app-frame");
+      expect(el?.hasAttribute("srcdoc")).toBe(true);
+      expect(el?.getAttribute("src")).toBeNull();
+    });
+  });
+
+  it("times out one host locally after 8 s without px:ack, falling back to srcdoc without affecting siblings or window verdict", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { HOST_PROXY_TIMEOUT_MS } = await import("../applet/frame");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { proxyAllowedNow } = await import("../applet/selftest/gate");
+    const { WATCHDOG_MS } = await import("./FrameHost");
+    await sandboxOrigin();
+    const fh = await mountFrameHost({ from: "vault" });
+    const bh = await mountBarHost();
+    const f = fh.container.querySelector<HTMLIFrameElement>("iframe.app-frame")!;
+    const b = bh.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    expect(f.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(b.getAttribute("src")).toBe(proxySrc(PROXY));
+
+    // BarHost acknowledges px:load; FrameHost stays silent.
+    await proxyHandshake(b);
+
+    // Advance to HOST_PROXY_TIMEOUT_MS (8 s): setTimeout(0) yield hasn't run yet so FrameHost is still on proxy.
+    act(() => { vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS); });
+    expect(fh.container.querySelector("iframe.app-frame")?.getAttribute("src")).toBe(proxySrc(PROXY));
+    act(() => { vi.advanceTimersByTime(1); });
+
+    const fallen = fh.container.querySelector<HTMLIFrameElement>("iframe.app-frame")!;
+    expect(fallen.getAttribute("src")).toBeNull();
+    expect(fallen.hasAttribute("srcdoc")).toBe(true);
+    expect(fh.onFailed).not.toHaveBeenCalled();
+
+    // BarHost stayed on the proxy and the window verdict stayed open (no proxyUnreachable warning).
+    expect(bh.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')?.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(proxyAllowedNow()).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+
+    // Fallback srcdoc frame gets a fresh WATCHDOG_MS.
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS - 100); });
+    expect(fh.onFailed).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(fh.onFailed).toHaveBeenCalledWith("it didn't start in time", false);
+
+    // A newly mounted host still tries the proxy.
+    const fh2 = await mountFrameHost();
+    expect(fh2.container.querySelector<HTMLIFrameElement>("iframe.app-frame")?.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(f).not.toBe(fallen);
+    vi.useRealTimers();
+  });
+
+  it("BarHost falls back to srcdoc at 8 s before WATCHDOG_MS (10 s) and keeps working on srcdoc", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { HOST_PROXY_TIMEOUT_MS } = await import("../applet/frame");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { WATCHDOG_MS } = await import("./FrameHost");
+    await sandboxOrigin();
+    const { container, onFailed } = await mountBarHost();
+    const first = container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    expect(first.getAttribute("src")).toBe(proxySrc(PROXY));
+
+    // Stalled proxy navigation (never fires load or px:ack).
+    act(() => { vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS); });
+    act(() => { vi.advanceTimersByTime(1); });
+    const fallen = container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    expect(fallen).not.toBe(first);
+    expect(fallen.getAttribute("src")).toBeNull();
+    expect(fallen.hasAttribute("srcdoc")).toBe(true);
+    expect(onFailed).not.toHaveBeenCalled();
+
+    // Saying hello on the fallback srcdoc bar cancels the fresh watchdog.
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS - 100); });
+    await from(fallen.contentWindow!, { pf: 1, hello: 1 });
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onFailed).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("stops waiting for fallback once px:ack arrives, and lets WATCHDOG_MS catch a frame that never sends hello", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { HOST_PROXY_TIMEOUT_MS } = await import("../applet/frame");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { WATCHDOG_MS } = await import("./FrameHost");
+    await sandboxOrigin();
+    const fh = await mountFrameHost({ from: "vault" });
+    const bh = await mountBarHost();
+    const f = fh.container.querySelector<HTMLIFrameElement>("iframe.app-frame")!;
+    const b = bh.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+
+    await proxyHandshake(f, { sendHello: false });
+    await proxyHandshake(b, { sendHello: false });
+
+    act(() => { vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS + 10); });
+    expect(f.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(b.getAttribute("src")).toBe(proxySrc(PROXY));
+
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS); });
+    expect(fh.onFailed).toHaveBeenCalledWith("it didn't start in time", false);
+    expect(bh.onFailed).toHaveBeenCalledWith("it didn't start in time", false);
+    vi.useRealTimers();
+  });
+
+  it("cancels timeout if px:ack arrives during the setTimeout(0) yield, and clears timers on unmount", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { HOST_PROXY_TIMEOUT_MS } = await import("../applet/frame");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    await sandboxOrigin();
+    const fh = await mountFrameHost();
+    const f = fh.container.querySelector<HTMLIFrameElement>("iframe.app-frame")!;
+    const posts = recordPosts(f.contentWindow!);
+    act(() => { f.dispatchEvent(new Event("load")); });
+    const load = lastLoad(posts)!;
+
+    act(() => { vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS); });
+    await from(f.contentWindow!, { px: "ack", token: load.token });
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(fh.container.querySelector<HTMLIFrameElement>("iframe.app-frame")?.getAttribute("src")).toBe(proxySrc(PROXY));
+    fh.unmount();
+    vi.useRealTimers();
+  });
+
+  it("re-arms the handshake timer when a replacement js prop reloads sandbox.html or a second proxy load fires", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { HOST_PROXY_TIMEOUT_MS } = await import("../applet/frame");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    await sandboxOrigin();
+    const { container, rerender, mod } = await mountFrameHost({ js: "export default function A() { return null; }" });
+    const f = container.querySelector<HTMLIFrameElement>("iframe.app-frame")!;
+    await proxyHandshake(f);
+
+    // Rerender with replacement js right before the original timer would have mattered: fresh 8 s timer runs.
+    rerender(
+      <MemoryRouter initialEntries={["/"]}>
+        <mod.default js="export default function B() { return null; }" from="vault" shown onFailed={vi.fn()} />
+      </MemoryRouter>,
+    );
+    act(() => { vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS - 10); });
+    expect(container.querySelector<HTMLIFrameElement>("iframe.app-frame")?.getAttribute("src")).toBe(proxySrc(PROXY));
+    act(() => { vi.advanceTimersByTime(10); });
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(container.querySelector<HTMLIFrameElement>("iframe.app-frame")?.hasAttribute("srcdoc")).toBe(true);
+
+    // Also test a subsequent outer proxy load on BarHost re-arming the timer.
+    const bh = await mountBarHost();
+    const b = bh.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    await proxyHandshake(b);
+    act(() => { b.dispatchEvent(new Event("load")); });
+    act(() => { vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS - 10); });
+    expect(bh.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')?.getAttribute("src")).toBe(proxySrc(PROXY));
+    act(() => { vi.advanceTimersByTime(10); });
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(bh.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')?.hasAttribute("srcdoc")).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("stops FrameHost and BarHost on a frame-src violation and ignores non-frame-src violations", async () => {
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const fh = await mountFrameHost({ from: "vault" });
+    const bh = await mountBarHost();
+    const f = await waitForProxyIframe(fh.container, "iframe.app-frame");
+    const b = await waitForProxyIframe(bh.container, 'iframe[data-frame="bar"]');
+    const { load: fLoad } = await proxyHandshake(f);
+    const { load: bLoad } = await proxyHandshake(b);
+
+    // Non-frame-src violation does not stop either host.
+    await from(f.contentWindow!, { px: "violation", token: fLoad.token, directive: "img-src", blockedURI: "https://x.invalid/a.png" });
+    await from(b.contentWindow!, { px: "violation", token: bLoad.token, directive: "connect-src", blockedURI: "https://x.invalid/" });
+    expect(fh.container.querySelector("iframe.app-frame")).toBe(f);
+    expect(bh.container.querySelector('iframe[data-frame="bar"]')).toBe(b);
+
+    // frame-src violation stops both hosts immediately.
+    await from(f.contentWindow!, { px: "violation", token: fLoad.token, directive: "frame-src", blockedURI: OUT });
+    await from(b.contentWindow!, { px: "violation", token: bLoad.token, directive: "frame-src", blockedURI: OUT });
+    expect(fh.container.querySelector("iframe.app-frame")).toBeNull();
+    expect(fh.onFailed).toHaveBeenCalledWith("it tried to leave its sealed frame", true);
+    expect(bh.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+    expect(bh.onFailed).toHaveBeenCalledWith("it tried to leave its sealed frame", true);
+  });
+
+  it("handles BarHost beats, duplicate hello, and second px:load (leaving its page) through the proxy", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { WATCHDOG_MS } = await import("./FrameHost");
+    await sandboxOrigin();
+    const bh = await mountBarHost();
+    const b = bh.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { seen, load } = await proxyHandshake(b);
+
+    const countAfterHello = seen.length;
+    await from(b.contentWindow!, { px: "msg", token: load.token, data: { pf: 1, hello: 1 } });
+    expect(seen.length).toBe(countAfterHello);
+
+    for (let i = 0; i < 6; i++) {
+      act(() => { vi.advanceTimersByTime(2000); });
+      await from(b.contentWindow!, { px: "msg", token: load.token, data: { pf: 1, beat: 1 } });
+    }
+    expect(bh.onFailed).not.toHaveBeenCalled();
+
+    // Second px:load for the same token means inner navigated away (e.g., about:blank).
+    await from(b.contentWindow!, { px: "load", token: load.token });
+    expect(bh.onFailed).toHaveBeenCalledWith("it left its page", false);
+    expect(bh.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+
+    // Fresh BarHost going silent after hello fails at WATCHDOG_MS.
+    const bh2 = await mountBarHost();
+    const b2 = bh2.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    await proxyHandshake(b2);
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS + 10); });
+    expect(bh2.onFailed).toHaveBeenCalledWith("it went silent", false);
+    vi.useRealTimers();
+  });
+
+  it("drops wrong-token, missing-token, and non-null-origin messages and pending RPC replies from rotated tokens", async () => {
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    let resolveSlow!: (v: unknown) => void;
+    const rec = seedVault();
+    const vaultClient = await import("../vault/client");
+    vi.spyOn(vaultClient, "clientFor").mockReturnValue({
+      getNote: () => new Promise((res) => { resolveSlow = res; }),
+      queryNotes: async () => [],
+    } as never);
+
+    const fh = await mountFrameHost();
+    const f = await waitForProxyIframe(fh.container, "iframe.app-frame");
+    const { seen, load } = await proxyHandshake(f);
+    const tok1 = load.token!;
+    const before = seen.length;
+
+    // Forged messages are dropped.
+    await from(f.contentWindow!, { px: "msg", data: { pf: 1, id: "x1", method: "vaults.list", params: {} } });
+    await from(f.contentWindow!, { px: "msg", token: "wrong", data: { pf: 1, id: "x2", method: "vaults.list", params: {} } });
+    await from(f.contentWindow!, { px: "msg", token: tok1, data: { pf: 1, id: "x3", method: "vaults.list", params: {} } }, PROXY);
+    await from(f.contentWindow!, { px: "violation", token: "wrong", directive: "frame-src", blockedURI: OUT });
+    await from(f.contentWindow!, { px: "violation", token: tok1, directive: "frame-src", blockedURI: OUT }, PROXY);
+    expect(seen.length).toBe(before);
+    expect(fh.container.querySelector("iframe.app-frame")).toBe(f);
+
+    // Start a slow RPC on tok1.
+    await from(f.contentWindow!, { px: "msg", token: tok1, data: { pf: 1, id: "slow-1", method: "vault.note", params: { vault: rec.key, id: "n1" } } });
+    await waitFor(() => expect(resolveSlow).toBeTypeOf("function"));
+
+    // Reload the proxy iframe with identical js, rotating to tok2.
+    const seen2 = recordPosts(f.contentWindow!);
+    act(() => { f.dispatchEvent(new Event("load")); });
+    const tok2 = lastLoad(seen2)!.token!;
+    expect(tok2).not.toBe(tok1);
+    await from(f.contentWindow!, { px: "ack", token: tok2 });
+    await from(f.contentWindow!, { px: "load", token: tok2 });
+    await from(f.contentWindow!, { px: "msg", token: tok2, data: { pf: 1, hello: 1 } });
+
+    // Resolving tok1's pending call must NOT post a reply into tok2's session.
+    seen2.length = 0;
+    await act(async () => { resolveSlow({ id: "n1", path: "secret", content: "old-session" }); await Promise.resolve(); });
+    expect(seen2.filter((p) => {
+      const m = p.msg as { px?: string; data?: { id?: string } };
+      return m.px === "msg" && m.data?.id === "slow-1";
+    })).toEqual([]);
+
+    // Stale RPC from tok1 is ignored.
+    await from(f.contentWindow!, { px: "msg", token: tok1, data: { pf: 1, id: "old-call", method: "vaults.list", params: {} } });
+    expect(seen2.filter((p) => {
+      const m = p.msg as { px?: string; data?: { id?: string } };
+      return m.px === "msg" && m.data?.id === "old-call";
+    })).toEqual([]);
+
+    // A fresh call on tok2 works.
+    await from(f.contentWindow!, { px: "msg", token: tok2, data: { pf: 1, id: "new-call", method: "vaults.list", params: {} } });
+    await waitFor(() =>
+      expect(seen2.map((p) => p.msg)).toContainEqual({
+        px: "msg",
+        data: expect.objectContaining({ pf: 1, id: "new-call", result: expect.arrayContaining([expect.objectContaining({ vault: "home" })]) }),
+      }),
+    );
+  });
+
+  it("passes scheme on px:load and sends px:scheme when theme changes", async () => {
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const rec = seedVault();
+    const theme = await import("../theme/store");
+    theme._resetThemeStoreForTest();
+    act(() => {
+      theme._takeThemeRowsForTest(rec.key, [{ id: "t1", path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { scheme: "dark" } }, content: "", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-19T00:00:00Z" } as never]);
+    });
+    const fh = await mountFrameHost();
+    const bh = await mountBarHost();
+    const f = await waitForProxyIframe(fh.container, "iframe.app-frame");
+    const b = await waitForProxyIframe(bh.container, 'iframe[data-frame="bar"]');
+    const { seen: fSeen, load: fLoad } = await proxyHandshake(f);
+    const { seen: bSeen, load: bLoad } = await proxyHandshake(b);
+    expect(fLoad.scheme).toBe("dark");
+    expect(bLoad.scheme).toBe("dark");
+
+    act(() => {
+      theme._takeThemeRowsForTest(rec.key, [{ id: "t1", path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { scheme: "light" } }, content: "", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z" } as never]);
+    });
+    await waitFor(() => {
+      expect(fSeen.map((p) => p.msg)).toContainEqual({ px: "scheme", scheme: "light" });
+      expect(bSeen.map((p) => p.msg)).toContainEqual({ px: "scheme", scheme: "light" });
+    });
+  });
+});

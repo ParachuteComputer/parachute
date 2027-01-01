@@ -141,6 +141,50 @@ window.addEventListener("message", function (e) {
 });
 </script>`;
 type FakeNote = { id: string; path: string; extension: string; content: string; tags: string[]; metadata: Record<string, unknown>; createdAt: string; updatedAt: string };
+const FRAME_TSX = `import { useEffect, useState } from "react";
+export function Bar() {
+  return (
+    <div style={{ display: "flex", gap: 8, alignItems: "center", height: "100%", padding: "0 8px", background: "transparent" }}>
+      <span id="bar-status">BAR_OK</span>
+      <button type="button" id="bar-escape" onClick={() => { location.href = "https://escape.invalid/"; }}>BarEscape</button>
+    </div>
+  );
+}
+export default function Frame() {
+  const [report, setReport] = useState("pending");
+  useEffect(() => {
+    var seen = [];
+    var onV = function (e) { seen.push(e.effectiveDirective || e.violatedDirective || ""); };
+    document.addEventListener("securitypolicyviolation", onV, true);
+    var evalBlocked = false;
+    try { new Function("return 1"); } catch (_e) { evalBlocked = true; }
+    var fetchBlocked = false;
+    var fetchP = fetch("https://escape.invalid/").then(function () { fetchBlocked = false; }, function () { fetchBlocked = true; });
+    var img = new Image();
+    img.src = "https://escape.invalid/x.png";
+    var audio = document.createElement("audio");
+    audio.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+    document.body.appendChild(audio);
+    Promise.all([fetchP, new Promise(function (r) { setTimeout(r, 350); })]).then(function () {
+      document.removeEventListener("securitypolicyviolation", onV, true);
+      audio.remove();
+      setReport(JSON.stringify({ evalBlocked: evalBlocked, fetchBlocked: fetchBlocked, seen: seen }));
+    });
+  }, []);
+  return (
+    <main style={{ padding: 16 }}>
+      <h1>FRAME_OK</h1>
+      <pre id="csp-report">{report}</pre>
+      <button type="button" id="frame-escape" onClick={() => { location.href = "https://escape.invalid/"; }}>FrameEscape</button>
+    </main>
+  );
+}
+`;
+const frameNote = (): FakeNote => ({
+  id: "F-1", path: "Parachute/Frame", extension: "tsx", content: FRAME_TSX, tags: ["parachute-frame"],
+  metadata: { frame: {} },
+  createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+});
 const fakeNotes = (): FakeNote[] => [
   { id: "A-host", path: "Parachute/Applets/Host", extension: "html", content: HOST_HTML, tags: ["applet"],
     metadata: { applet: { contract: 2, id: "host", name: "Host", access: [] }, embeds: [{ name: "stats", record: "A-stats", props: { label: "ok" } }] },
@@ -382,5 +426,121 @@ test("when the proxy self-test fails, an applet and an embed still run by fallin
   expect(await embedFrame.evaluate((el) => el.getAttribute("src"))).toBeNull();
   expect(await embedFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(true);
   await expect(page.frameLocator('iframe.embed-frame[title="Stats"]').getByText("EMBED_OK")).toBeVisible({ timeout: 15_000 });
+  expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore);
+});
+
+test("FrameHost and BarHost load through the proxy once it passes, enforce FRAME_DOC_CSP, and stop on violations", async ({ page }) => {
+  const { proxy, shell } = await both();
+  await page.emulateMedia({ colorScheme: "light" });
+  // Start on /settings/applets so KeptFrame does not mount during the startup probe.
+  await firstStart(page, shell.origin, proxy.origin, false, "/settings/applets", { scheme: "dark" });
+  await mountFakeHub(page, [...fakeNotes(), frameNote()]);
+  const r = await run(page);
+  expect(r.kept?.mode).toMatch(PASS);
+  expect(r.kept?.proxy).toBeUndefined();
+
+  const src = `${proxy.origin}/sandbox.html?shell=${encodeURIComponent(shell.origin)}`;
+  const loadsBefore = proxy.seen.filter((s) => s === "GET /sandbox.html").length;
+  await spaNavigate(page, "/applets");
+
+  const useIt = page.getByRole("button", { name: "Use it", exact: true });
+  await expect(useIt).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(850);
+  await useIt.click();
+
+  const frameEl = page.locator('iframe.app-frame[data-frame="vault"]');
+  const barEl = page.locator('iframe.home-bar-slot[data-frame="bar"]');
+  await expect(frameEl).toBeVisible({ timeout: 15_000 });
+  await expect(barEl).toBeVisible({ timeout: 15_000 });
+  await expect(frameEl).toHaveAttribute("src", src);
+  await expect(barEl).toHaveAttribute("src", src);
+  expect(await frameEl.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+  expect(await barEl.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+
+  const frameInner = page.frameLocator('iframe.app-frame[data-frame="vault"]').frameLocator("#inner");
+  const barInner = page.frameLocator('iframe.home-bar-slot[data-frame="bar"]').frameLocator("#inner");
+  await expect(frameInner.getByRole("heading", { name: "FRAME_OK" })).toBeVisible({ timeout: 15_000 });
+  await expect(barInner.locator("#bar-status")).toHaveText("BAR_OK", { timeout: 15_000 });
+
+  // FRAME_DOC_CSP is enforced inside the proxy, including media-src falling back to default-src 'none' even though
+  // sandbox.html's header permits media-src data: blob:.
+  await expect(frameInner.locator("#csp-report")).not.toHaveText("pending", { timeout: 15_000 });
+  const cspReport = JSON.parse((await frameInner.locator("#csp-report").textContent())!) as { evalBlocked: boolean; fetchBlocked: boolean; seen: string[] };
+  expect(cspReport.evalBlocked).toBe(true);
+  expect(cspReport.fetchBlocked).toBe(true);
+  expect(cspReport.seen.some((d) => d.startsWith("script-src"))).toBe(true);
+  expect(cspReport.seen.some((d) => d.startsWith("connect-src"))).toBe(true);
+  expect(cspReport.seen.some((d) => d.startsWith("img-src"))).toBe(true);
+  expect(cspReport.seen.some((d) => d.startsWith("media-src"))).toBe(true);
+
+  // Verify the proxied BarHost stays transparent to the shell's dark bar ground (even while OS prefers light).
+  const barBg = await barEl.evaluate((el) => {
+    let cur: HTMLElement | null = el.parentElement;
+    while (cur) {
+      const bg = getComputedStyle(cur).backgroundColor;
+      const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (m && (m[4] === undefined || Number(m[4]) > 0)) return [Number(m[1]), Number(m[2]), Number(m[3])];
+      cur = cur.parentElement;
+    }
+    return null;
+  });
+  expect(barBg).not.toBeNull();
+  const barBox = (await barEl.boundingBox())!;
+  const png = await page.screenshot();
+  const barSample = await page.evaluate(async ({ b64, x, y }) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const cv = document.createElement("canvas");
+    cv.width = img.width;
+    cv.height = img.height;
+    const ctx = cv.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    const sx = img.width / window.innerWidth;
+    const sy = img.height / window.innerHeight;
+    return Array.from(ctx.getImageData(Math.round(x * sx), Math.round(y * sy), 1, 1).data).slice(0, 3);
+  }, { b64: png.toString("base64"), x: barBox.x + barBox.width - 12, y: barBox.y + barBox.height / 2 });
+  expect(barSample).toEqual(barBg);
+
+  // BarHost escape triggers a proxy frame-src violation and restores the app's own bar.
+  await barInner.locator("#bar-escape").click();
+  await expect(barEl).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator("nav.home-bar")).not.toHaveClass(/home-bar-slotted/);
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("parachute.frames.v1")))!).barFailed?.why).toBe("it tried to leave its sealed frame");
+
+  // FrameHost escape triggers a proxy frame-src violation, persists the failure, and falls back to the built-in frame (also proxied).
+  await frameInner.locator("#frame-escape").click();
+  await expect(page.locator('iframe.app-frame[data-frame="built-in"]')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('iframe.app-frame[data-frame="built-in"]')).toHaveAttribute("src", src);
+  expect(await page.locator('iframe.app-frame[data-frame="built-in"]').evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("parachute.frames.v1")))!).failed?.why).toBe("it tried to leave its sealed frame");
+  // Vault frame, Bar, and replacement built-in frame each loaded sandbox.html once.
+  expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore + 3);
+});
+
+test("when the proxy self-test fails, FrameHost and BarHost fall back to srcdoc", async ({ page }) => {
+  const { proxy, shell } = await both({ frameSrc: "about: http://127.0.0.1:59999" });
+  await firstStart(page, shell.origin, proxy.origin, false, "/settings/applets");
+  await mountFakeHub(page, [...fakeNotes(), frameNote()]);
+  const r = await run(page);
+  expect(r.kept?.mode).toMatch(PASS);
+  const loadsBefore = proxy.seen.filter((s) => s === "GET /sandbox.html").length;
+
+  await spaNavigate(page, "/applets");
+  const useIt = page.getByRole("button", { name: "Use it", exact: true });
+  await expect(useIt).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(850);
+  await useIt.click();
+
+  const frameEl = page.locator('iframe.app-frame[data-frame="vault"]');
+  const barEl = page.locator('iframe.home-bar-slot[data-frame="bar"]');
+  await expect(frameEl).toBeVisible({ timeout: 15_000 });
+  await expect(barEl).toBeVisible({ timeout: 15_000 });
+  expect(await frameEl.evaluate((el) => el.getAttribute("src"))).toBeNull();
+  expect(await frameEl.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(true);
+  expect(await barEl.evaluate((el) => el.getAttribute("src"))).toBeNull();
+  expect(await barEl.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(true);
+  await expect(page.frameLocator('iframe.app-frame[data-frame="vault"]').getByRole("heading", { name: "FRAME_OK" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.frameLocator('iframe.home-bar-slot[data-frame="bar"]').locator("#bar-status")).toHaveText("BAR_OK", { timeout: 15_000 });
   expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore);
 });
