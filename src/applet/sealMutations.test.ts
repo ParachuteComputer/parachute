@@ -11,7 +11,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FRAME_CSP, NO_DEVICES } from "./srcdoc";
-import { frameCspFindings, frameTagFindings, handFrameFindings, noDevicesFindings } from "./seal.testlib";
+import { frameCspFindings, frameSrcFindings, frameTagFindings, handFrameFindings, noDevicesFindings, proxyHtmlFindings, sandboxJsFindings } from "./seal.testlib";
 import { checkAppletRecord, type AppletRecordInput } from "./check";
 import { manifestRuleError } from "./tiers";
 import { unguardedModernCss } from "../kit/oldWebviewCss.testlib";
@@ -25,6 +25,9 @@ const FRAMES = sources("src").flatMap((p) => [...readFileSync(p, "utf8").matchAl
 /** The frames made by hand: the MCP view's (packages/applet-host) and the bench's. */
 const HAND_FRAMES = ["packages/applet-host/src/main.ts", "bench/main.ts"];
 const APPLET_FRAME = FRAMES.find((f) => f.p.endsWith("src/applet/frame.tsx"))!.tag;
+const EMBED_FRAME = FRAMES.find((f) => f.p.endsWith("src/views/Embeds.tsx"))!.tag;
+const SANDBOX_HTML = read("sandbox/sandbox.html");
+const SANDBOX_JS = read("sandbox/sandbox.js");
 
 /** Starter as it ships (applets/starter.json, applets/starter.tsx): a clean record to break. */
 function starter(): AppletRecordInput {
@@ -46,6 +49,10 @@ describe("the seal's guards pass on what ships", () => {
   });
   it("every frame made by hand (the MCP view, the bench)", () => {
     expect(HAND_FRAMES.flatMap((p) => handFrameFindings(read(p)).map((w) => `${p}: ${w}`))).toEqual([]);
+  });
+  it("the sandbox proxy's page and relay", () => {
+    expect(proxyHtmlFindings(SANDBOX_HTML)).toEqual([]);
+    expect(sandboxJsFindings(SANDBOX_JS)).toEqual([]);
   });
   it("Starter's record and code", async () => { expect((await checkAppletRecord(starter())).errors).toEqual([]); });
   it("a dvh with its vh fallback", () => { expect(unguardedModernCss(DVH_OK)).toEqual([]); });
@@ -116,5 +123,26 @@ describe("each guard goes red on its mutation", () => {
     expect(unguardedModernCss(slipped).map((f) => `${f.what}: ${f.where}`)).toEqual(["has: .pa-card:has(img)", "custom-property: .pa-card"]);
     // guarded, both are fine
     expect(unguardedModernCss("@supports selector(:has(a)) { .pa-card:has(img) { padding: 0; } } @supports (color: color-mix(in srgb, red, red)) { .pa-card { --pa-tint: color-mix(in srgb, var(--accent) 20%, transparent); } }")).toEqual([]);
+  });
+
+  it("11. a host frame given an arbitrary src URL instead of the validated proxy src={src}", () => {
+    for (const tag of [APPLET_FRAME, EMBED_FRAME]) {
+      const mutated = tag.replace("src={src}", 'src="https://evil.example/frame"');
+      expect(mutated).not.toBe(tag);
+      expect(frameSrcFindings(mutated)).toEqual(['src is src="https://evil.example/frame", not src={src}']);
+      expect(frameTagFindings(mutated)).toContain('src is src="https://evil.example/frame", not src={src}');
+    }
+  });
+
+  it("12. the sandbox proxy's inner frame or relay loosened (allow-same-origin, missing devices/referrer/checks)", () => {
+    expect(proxyHtmlFindings(SANDBOX_HTML.replace('sandbox="allow-scripts"', 'sandbox="allow-scripts allow-same-origin"'))).toEqual(expect.arrayContaining(['sandbox is "allow-scripts allow-same-origin", not "allow-scripts"', "a sandbox token beyond allow-scripts"]));
+    expect(proxyHtmlFindings(SANDBOX_HTML.replace("microphone 'none'; ", ""))).toContain("microphone isn't refused");
+    expect(proxyHtmlFindings(SANDBOX_HTML.replace(' referrerpolicy="no-referrer"', ""))).toContain('no referrerpolicy="no-referrer"');
+    expect(proxyHtmlFindings(SANDBOX_HTML.replace('<script src="./sandbox.js"></script>', "<script>alert(1)</script>"))).toContain('must load only <script src="./sandbox.js"></script>');
+    expect(sandboxJsFindings(SANDBOX_JS.replace("e.source !== window.parent", "false"))).toContain("missing window.parent source check");
+    expect(sandboxJsFindings(SANDBOX_JS.replace("e.source === next.contentWindow", "true"))).toContain("missing inner contentWindow source check");
+    expect(sandboxJsFindings(`${SANDBOX_JS}\ndocument.body.innerHTML = "";`)).toContain("HTML sink in sandbox.js");
+    expect(sandboxJsFindings(SANDBOX_JS.replace('e.origin === "null"', "false"))).toContain("missing opaque parent origin rejection");
+    expect(sandboxJsFindings(SANDBOX_JS.replace("if (bound) return;", ""))).toContain("missing single-document bind guard");
   });
 });

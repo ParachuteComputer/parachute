@@ -1,6 +1,6 @@
 // The sealed frame (copied from the Uni app's src/interface/frame.tsx). The app's faces go in with the look, as data:
 // URLs (theme/fonts.ts: the frame's content policy allows fonts only so), and the theme event names the same stacks.
-import { type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import vaultClientSource from "virtual:vault-client-kit";
 import { modulePage, type CodeKind } from "./code";
 import { kitFor } from "./kits/kitFor";
@@ -15,7 +15,8 @@ import type { Resolved } from "./needs";
 import { judge, loadedAgain, probing } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
-import { fromProxy, loadInProxy, markProxyAnswered, proxySrc, toProxy } from "./sandboxTransport";
+import { fromProxy, loadInProxy, markProxyAnswered, proxySrc, toProxy, useSandboxOrigin } from "./sandboxTransport";
+import { proxyAllowedNow, subscribeProxy } from "./selftest/gate";
 
 /** Shown in place of a frame whose navigation the host CSP had to block. */
 export const STOPPED_MESSAGE = "This applet tried to leave its sealed frame and was stopped.";
@@ -335,11 +336,22 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     /** Through the proxy: it has answered (its page runs, and took a document). */ answered };
 }
 
+/** The sandbox proxy's origin for real applet hosts (`AppletFrame`, `EmbedIframe`): non-null only when the shell
+ *  provides a sandbox origin and the self-test's proxy result passed for the current gate mode. Null otherwise (web,
+ *  no sandbox origin, or a failed/unproven proxy), so hosts fall back to srcdoc. */
+export function useHostProxyOrigin(): string | null {
+  const origin = useSandboxOrigin();
+  const allowed = useSyncExternalStore(subscribeProxy, proxyAllowedNow, () => false);
+  return allowed && origin ? origin : null;
+}
+
 /**
-* Applet HTML runs in `sandbox="allow-scripts"` (never allow-same-origin, so it
+ * Applet HTML runs in `sandbox="allow-scripts"` (never allow-same-origin, so it
  * has an opaque origin, no storage, no Tauri) under a CSP that forbids all
  * network, inside a host whose own CSP allows only `frame-src about:` (in the
- * shell also the sandbox proxy's one origin, lib.rs `start_sandbox`). Its
+ * shell also the sandbox proxy's one origin, lib.rs `start_sandbox`). On Tauri
+ * when `sandbox_origin` answers and the proxy self-test passed, it runs
+ * through the sandbox proxy (`useHostProxyOrigin`); otherwise as srcdoc. Its
  * only door is the contract session.
  */
 export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
@@ -351,12 +363,13 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {
   // a page with embeds sits in the shell's own margins beside them: its frame is not a page of its own (no column)
   const sized = height !== undefined;
+  const via = useHostProxyOrigin();
   // the Look's own faces are in the srcdoc as they are now (frameCss.ts fontsFor): the same moment's are what it was made with
   const { srcDoc, baked } = useMemo(() => ({ srcDoc: frameSrcDoc(html, { page: !sized, sheet }), baked: lookFontsNow() }), [html, sized, sheet]);
-  const { frame, stopped, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, onSession, onReport, sheet, shown, fonts: baked });
+  const { frame, stopped, onLoad, srcDoc: liveDoc, src } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, onSession, onReport, sheet, shown, fonts: baked, via });
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; onElementRef.current?.(el); }, [frame]);
   if (stopped) return <p className="applet-stopped error" role="alert">{stopped === "unnamed" ? PAGE_STOPPED_MESSAGE : STOPPED_MESSAGE}</p>;
-  return <iframe ref={ref} className={height === undefined ? "applet-frame" : "applet-frame applet-frame-sized"} style={height === undefined ? undefined : { height }} title={title} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" srcDoc={liveDoc} onLoad={onLoad} />;
+  return <iframe key={via ?? "srcdoc"} ref={ref} className={height === undefined ? "applet-frame" : "applet-frame applet-frame-sized"} style={height === undefined ? undefined : { height }} title={title} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={liveDoc} onLoad={onLoad} />;
 }

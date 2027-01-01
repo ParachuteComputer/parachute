@@ -5,10 +5,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRouter } from "../router";
 import { createThemeModule } from "../modules/theme";
-import { clearSelfTest, currentUserAgent, gateMode, parseSelfTest, platformName, readSelfTestRaw, storeSelfTest, subscribeSelfTest, type GateMode } from "./gate";
+import { capGate, clearSelfTest, currentUserAgent, gateMode, parseSelfTest, platformName, readSelfTest, readSelfTestRaw, setProxyRunFacts, storeSelfTest, subscribeSelfTest, type GateMode } from "./gate";
 import { evaluateProbe, FRAME_CHECK_IDS, navProbeHtml, navVerdict, NAV_STAGES, PROBE_HTML, type ProbeResult } from "./probe";
 import ProbeFrame, { type ProbeOutcome } from "./ProbeFrame";
-import { useSandboxOrigin } from "../sandboxTransport";
+import { sandboxOrigin, useSandboxOrigin } from "../sandboxTransport";
 import { runtimeFacts } from "./runtime";
 import { deviceAgent } from "../../shell/agent";
 import { setProbing } from "../violations";
@@ -23,12 +23,8 @@ export const PLATFORM = platformName(deviceAgent());
 
 // pending: a run is asked for and hasn't started yet (it starts in the runner's next effect). Set in the same update as
 // the ask, so between the facts being known and the run starting there is no moment that reads as "closed, nothing coming".
-type RunState = { running: boolean; pending: boolean; last: ProbeResult | null; proxyLast?: ProbeResult | null; gateCap?: GateMode | "closed" | null; saveFailed?: boolean; timedOut: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
-let state: RunState = { running: false, pending: false, last: null, proxyLast: null, gateCap: null, saveFailed: false, timedOut: false, requested: 0, version: null, runtime: null, known: false };
-const GATE_RANK: Record<GateMode | "closed", number> = { closed: 0, "approved-code": 1, sealed: 2 };
-/** Session-only ceiling: it may close or narrow the stored gate, never open it or bypass `gateMode` checks. */
-const capGate = (stored: GateMode | "closed", cap: GateMode | "closed" | null | undefined): GateMode | "closed" =>
-  cap != null && GATE_RANK[cap] < GATE_RANK[stored] ? cap : stored;
+type RunState = { running: boolean; pending: boolean; last: ProbeResult | null; proxyLast?: ProbeResult | null; gateCap?: GateMode | "closed" | null; proxyCap?: "failed" | null; saveFailed?: boolean; timedOut: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
+let state: RunState = { running: false, pending: false, last: null, proxyLast: null, gateCap: null, proxyCap: null, saveFailed: false, timedOut: false, requested: 0, version: null, runtime: null, known: false };
 const WEBRTC_CHECKS: readonly string[] = ["webrtc", "webrtcChild"];
 /** Copy only own properties for check IDs owned by the in-frame probe (never host-only navigation IDs). */
 function mergeFrameReport(target: Record<string, unknown>, incoming: unknown) {
@@ -47,7 +43,16 @@ export const proxyFailedChecks = (last: ProbeResult | null | undefined, proxyLas
     ? proxyLast.checks.filter((c) => !c.ok && (last?.mode !== "approved-code" || !WEBRTC_CHECKS.includes(c.id)))
     : [];
 const listeners = new Set<() => void>();
-const set = (patch: Partial<RunState>) => { state = { ...state, ...patch }; listeners.forEach((f) => f()); };
+const syncProxyFacts = () => setProxyRunFacts({
+  platform: PLATFORM,
+  version: state.version,
+  runtime: state.runtime,
+  gateCap: state.gateCap ?? null,
+  proxyCap: state.proxyCap ?? null,
+  running: state.running,
+  proxyMode: state.proxyLast?.mode ?? null,
+});
+const set = (patch: Partial<RunState>) => { state = { ...state, ...patch }; syncProxyFacts(); listeners.forEach((f) => f()); };
 /** How long after the last navigation probe a refusal of its address may still arrive (the run has moved on). */
 const PROBE_TAIL_MS = 2000;
 let probeTail: ReturnType<typeof setTimeout> | null = null;
@@ -91,9 +96,9 @@ function warnProxyFailure(res: ProbeResult, proxyRes: ProbeResult | null) {
   if (res.mode === "failed") {
     console.warn("sandbox proxy self-test failed (%s); applets are off because the main self-test did not pass", ids);
   } else if (open && state.saveFailed) {
-    console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy (storage could not be updated)", ids);
+    console.warn("sandbox proxy self-test failed (%s); falling back to the built-in frame (storage could not be updated)", ids);
   } else if (open) {
-    console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy", ids);
+    console.warn("sandbox proxy self-test failed (%s); falling back to the built-in frame", ids);
   } else if (state.saveFailed) {
     console.warn("sandbox proxy self-test failed (%s); applets are off because the main self-test result could not be saved", ids);
   } else if (!currentUserAgent()) {
@@ -142,6 +147,8 @@ export function SelfTestRunner() {
 
   useEffect(() => {
     let on = true;
+    // Warm sandbox_origin in parallel without awaiting it, so a hanging discovery never delays the gate.
+    void sandboxOrigin();
     void runtimeFacts().then(({ version, runtime }) => {
       if (!on) return;
       const stored = parseSelfTest(readSelfTestRaw());
@@ -170,7 +177,7 @@ export function SelfTestRunner() {
     srcdocDone.current = false;
     proxyDone.current = false;
     setRunSeq(id);
-    set({ running: true, pending: false, timedOut: false, proxyLast: null, saveFailed: false });
+    set({ running: true, pending: false, timedOut: false, proxyLast: null, proxyCap: null, saveFailed: false });
     setStage(0);
     setProxyStage(0);
   }, [run.requested, run.version, run.runtime, run.known]);
@@ -184,23 +191,26 @@ export function SelfTestRunner() {
     // a navigation probe's refusal may still be on its way: its address is the self-test's for a moment more
     if (probeTail) clearTimeout(probeTail);
     probeTail = setTimeout(() => { probeTail = null; if (!state.running) setProbing(false); }, PROBE_TAIL_MS);
-    // Restore strict gating here when the first real applet host moves onto the proxy, so a proxy failure closes the gate and clears the stored pass.
+    // The gate for proxy-hosted applets follows the proxy result: a proxy failure does not turn applets off (srcdoc
+    // still works under today's CSP); `proxy` is stored so AppletFrame and EmbedIframe fall back to srcdoc.
     let saveFailed = false;
     let gateCap: GateMode | "closed" | null = null;
+    let proxyCap: "failed" | null = null;
+    const proxyRes = proxyResult.current;
     if (res.mode !== "failed" && state.version && state.runtime) {
-      if (!storeSelfTest({ platform: PLATFORM, passedAt: new Date().toISOString(), appVersion: state.version, userAgent: currentUserAgent(), mode: res.mode, runtime: state.runtime })) {
+      if (!storeSelfTest({ platform: PLATFORM, passedAt: new Date().toISOString(), appVersion: state.version, userAgent: currentUserAgent(), mode: res.mode, runtime: state.runtime, ...(proxyRes ? { proxy: proxyRes.mode } : {}) })) {
         saveFailed = true;
         if (!clearSelfTest()) {
           // Storage could neither be updated nor cleared: only narrow the stored gate, never open it.
           const narrowed = capGate(state.gateCap ?? "sealed", res.mode);
           gateCap = narrowed === "sealed" ? null : narrowed;
+          proxyCap = proxyRes && !proxySelfTestFailed(res, proxyRes) ? null : "failed";
         }
       }
     } else if (!clearSelfTest()) {
       gateCap = "closed";
     }
-    const proxyRes = proxyResult.current;
-    set({ running: false, last: res, proxyLast: proxyRes, timedOut, gateCap, saveFailed });
+    set({ running: false, last: res, proxyLast: proxyRes, timedOut, gateCap, proxyCap, saveFailed });
     if (proxyRes) warnProxyFailure(res, proxyRes);
   };
   const finishProxy = (id: number, r: Record<string, unknown>) => {
@@ -210,8 +220,17 @@ export function SelfTestRunner() {
     proxyResult.current = proxyRes;
     setProxyStage(null);
     if (srcdocDone.current && srcdocResult.current) {
-      set({ proxyLast: proxyRes });
-      warnProxyFailure(srcdocResult.current, proxyRes);
+      const res = srcdocResult.current;
+      const failed = proxySelfTestFailed(res, proxyRes);
+      let proxyCap: "failed" | null = failed ? "failed" : null;
+      if (res.mode !== "failed" && !state.saveFailed && state.version && state.runtime) {
+        const current = readSelfTest();
+        if (current && current.platform === PLATFORM && current.appVersion === state.version && current.userAgent === currentUserAgent() && current.runtime === state.runtime && current.mode === res.mode) {
+          if (storeSelfTest({ ...current, proxy: proxyRes.mode })) proxyCap = null;
+        }
+      }
+      set({ proxyLast: proxyRes, proxyCap });
+      warnProxyFailure(res, proxyRes);
     }
   };
   const stopProxy = (id: number) => {

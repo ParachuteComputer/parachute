@@ -75,11 +75,12 @@ async function shellServer(upstream: string, frameSrc: string | null) {
 async function firstStart(page: Page, shell: string, proxy: string | null, stripCsp = false, path = "/") {
   await page.context().route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (r) => r.abort());
   await page.addInitScript(({ vault, proxy, stripCsp }) => {
+    if (window.top !== window) return;
+    (window as unknown as { __appletTest: unknown }).__appletTest = { ...(proxy ? { sandboxOrigin: proxy } : {}), stripCsp };
     if (sessionStorage.getItem("seeded")) return;
     sessionStorage.setItem("seeded", "1");
     localStorage.clear();
     localStorage.setItem("parachute.vaults.v1", JSON.stringify([vault]));
-    (window as unknown as { __appletTest: unknown }).__appletTest = { ...(proxy ? { sandboxOrigin: proxy } : {}), stripCsp };
   }, { vault: VAULT, proxy, stripCsp });
   expect((await page.goto(`${shell}${path}`))?.status()).toBe(200);
 }
@@ -95,8 +96,75 @@ async function run(page: Page) {
     expect(now.length).toBe(0);
   }).toPass({ timeout: 60_000, intervals: [200] });
   const kept = await page.evaluate((k) => localStorage.getItem(k), KEPT);
-  return { kept: kept ? (JSON.parse(kept) as { mode: string }) : null, frames };
+  return { kept: kept ? (JSON.parse(kept) as { mode: string; proxy?: string }) : null, frames };
 }
+const HOST_HTML = `<!doctype html><p id="status">waiting</p><script>
+window.addEventListener("message", function (e) {
+  var d = e.data;
+  if (!d || d.uni !== 1) return;
+  if (d.event === "ready") {
+    parent.postMessage({ uni: 1, id: "p1", ns: "page", method: "size", params: { height: 120 } }, "*");
+    parent.postMessage({ uni: 1, id: "t1", ns: "theme", method: "get", params: {} }, "*");
+  } else if (d.id === "t1" && !d.error) {
+    document.getElementById("status").textContent = "HOST_OK";
+  }
+});
+</script>`;
+const STATS_HTML = `<!doctype html><p id="status">waiting</p><script>
+window.addEventListener("message", function (e) {
+  var d = e.data;
+  if (!d || d.uni !== 1) return;
+  if (d.event === "ready") {
+    parent.postMessage({ uni: 1, id: "p1", ns: "page", method: "size", params: { height: 100 } }, "*");
+    parent.postMessage({ uni: 1, id: "t1", ns: "theme", method: "get", params: {} }, "*");
+  } else if (d.id === "t1" && !d.error) {
+    document.getElementById("status").textContent = "EMBED_OK";
+  }
+});
+</script>`;
+const ESCAPE_HTML = `<!doctype html><p>escape</p><script>
+window.addEventListener("message", function (e) {
+  if (e.data && e.data.uni === 1 && e.data.event === "ready") {
+    location.href = "https://escape.invalid/";
+  }
+});
+</script>`;
+type FakeNote = { id: string; path: string; extension: string; content: string; tags: string[]; metadata: Record<string, unknown>; createdAt: string; updatedAt: string };
+const fakeNotes = (): FakeNote[] => [
+  { id: "A-host", path: "Parachute/Applets/Host", extension: "html", content: HOST_HTML, tags: ["applet"],
+    metadata: { applet: { contract: 2, id: "host", name: "Host", access: [] }, embeds: [{ name: "stats", record: "A-stats", props: { label: "ok" } }] },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+  { id: "A-stats", path: "Parachute/Applets/Stats", extension: "html", content: STATS_HTML, tags: ["applet"],
+    metadata: { applet: { contract: 2, id: "stats", name: "Stats", access: [] } },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+  { id: "A-escape", path: "Parachute/Applets/Escape", extension: "html", content: ESCAPE_HTML, tags: ["applet"],
+    metadata: { applet: { contract: 2, id: "escape", name: "Escape", access: [] } },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+];
+/** Serve the fake vault in-process through Playwright routing (zero external network traffic). */
+async function mountFakeHub(page: Page, notes = fakeNotes()) {
+  await page.context().route("https://hub.invalid/**", async (route) => {
+    const url = new URL(route.request().url());
+    const q = url.searchParams;
+    if (url.pathname === "/vault/home/api/notes") {
+      const tagged = (n: FakeNote, tag: string) => n.tags.some((t) => t === tag || t.startsWith(`${tag}/`));
+      let out = notes.filter((n) => (!q.get("id") || n.id === q.get("id")) && (!q.get("tag") || tagged(n, q.get("tag")!))
+        && (!q.get("path_prefix") || n.path.toLowerCase().startsWith(q.get("path_prefix")!.toLowerCase())));
+      const limit = Number(q.get("limit") ?? 0);
+      if (limit) out = out.slice(0, limit);
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(out) });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found" }) });
+  });
+}
+async function allowCard(page: Page) {
+  const allow = page.getByRole("button", { name: "Allow", exact: true });
+  await expect(allow).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(850);
+  await allow.click();
+}
+const appletPath = (id: string) => `/v/${encodeURIComponent(VAULT.key)}/a/${id}`;
 const upstream = () => new URL(test.info().project.use.baseURL!).origin;
 /** The app's page and the proxy it may frame. `ancestor`: who the proxy lets frame it, if not that page. */
 async function both(opts: { ancestor?: string; frameSrc?: string; sandboxJs?: Buffer | string } = {}) {
@@ -173,4 +241,68 @@ test("an applet document without its own policy leaves the gate closed, though t
   const { proxy, shell } = await both();
   await firstStart(page, shell.origin, proxy.origin, true);
   expect((await run(page)).kept).toBeNull();
+});
+
+test("an applet and an embed load through the proxy once it passes, and a proxied applet violation stops it", async ({ page }) => {
+  const { proxy, shell } = await both();
+  await firstStart(page, shell.origin, proxy.origin);
+  await mountFakeHub(page);
+  const r = await run(page);
+  expect(r.kept?.mode).toMatch(PASS);
+  expect(r.kept?.proxy).toBe(r.kept?.mode);
+
+  const src = `${proxy.origin}/sandbox.html?shell=${encodeURIComponent(shell.origin)}`;
+  await page.goto(`${shell.origin}${appletPath("A-host")}`);
+  await allowCard(page);
+
+  const hostFrame = page.locator('iframe.applet-frame[title="Host"]');
+  await expect(hostFrame).toBeVisible({ timeout: 15_000 });
+  await expect(hostFrame).toHaveAttribute("src", src);
+  expect(await hostFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+  await expect(page.frameLocator('iframe.applet-frame[title="Host"]').frameLocator("#inner").getByText("HOST_OK")).toBeVisible({ timeout: 15_000 });
+
+  const review = page.getByRole("button", { name: "Review", exact: true });
+  await expect(review).toBeVisible({ timeout: 15_000 });
+  await review.click();
+  await allowCard(page);
+
+  const embedFrame = page.locator('iframe.embed-frame[title="Stats"]');
+  await expect(embedFrame).toBeVisible({ timeout: 15_000 });
+  await expect(embedFrame).toHaveAttribute("src", src);
+  expect(await embedFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+  await expect(page.frameLocator('iframe.embed-frame[title="Stats"]').frameLocator("#inner").getByText("EMBED_OK")).toBeVisible({ timeout: 15_000 });
+
+  await page.goto(`${shell.origin}${appletPath("A-escape")}`);
+  await allowCard(page);
+  await expect(page.getByText("This applet tried to leave its sealed frame and was stopped.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('iframe.applet-frame[title="Escape"]')).toHaveCount(0);
+});
+
+test("when the proxy self-test fails, an applet and an embed still run by falling back to srcdoc", async ({ page }) => {
+  const { proxy, shell } = await both({ frameSrc: "about: http://127.0.0.1:59999" });
+  await firstStart(page, shell.origin, proxy.origin);
+  await mountFakeHub(page);
+  const r = await run(page);
+  expect(r.kept?.mode).toMatch(PASS);
+  expect(r.kept?.proxy).toBe("failed");
+
+  await page.goto(`${shell.origin}${appletPath("A-host")}`);
+  await allowCard(page);
+
+  const hostFrame = page.locator('iframe.applet-frame[title="Host"]');
+  await expect(hostFrame).toBeVisible({ timeout: 15_000 });
+  expect(await hostFrame.evaluate((el) => el.getAttribute("src"))).toBeNull();
+  expect(await hostFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(true);
+  await expect(page.frameLocator('iframe.applet-frame[title="Host"]').getByText("HOST_OK")).toBeVisible({ timeout: 15_000 });
+
+  const review = page.getByRole("button", { name: "Review", exact: true });
+  await expect(review).toBeVisible({ timeout: 15_000 });
+  await review.click();
+  await allowCard(page);
+
+  const embedFrame = page.locator('iframe.embed-frame[title="Stats"]');
+  await expect(embedFrame).toBeVisible({ timeout: 15_000 });
+  expect(await embedFrame.evaluate((el) => el.getAttribute("src"))).toBeNull();
+  expect(await embedFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(true);
+  await expect(page.frameLocator('iframe.embed-frame[title="Stats"]').getByText("EMBED_OK")).toBeVisible({ timeout: 15_000 });
 });

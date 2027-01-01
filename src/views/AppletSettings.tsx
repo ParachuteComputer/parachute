@@ -3,7 +3,7 @@
 import { giveBack } from "../vault/reach";
 import { Glyph } from "../ui/Glyph";
 import { useEffect, useState } from "react";
-import { currentUserAgent } from "../applet/selftest/gate";
+import { currentUserAgent, parseSelfTest, proxyPassedFor, readSelfTestRaw } from "../applet/selftest/gate";
 import { proxyFailedChecks, proxySelfTestFailed, runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { takeBack } from "../applet/approvalStore";
@@ -226,7 +226,9 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const run = useSelfTestRun();
   const [, setN] = useState(0);
   const failed = run.last?.checks.filter((c) => !c.ok) ?? [];
-  const proxyBad = proxySelfTestFailed(run.last, run.proxyLast);
+  const stored = parseSelfTest(readSelfTestRaw());
+  const storedProxyBad = !run.proxyLast && !run.running && (mode === "sealed" || mode === "approved-code") && (run.proxyCap === "failed" || (stored?.proxy !== undefined && !proxyPassedFor(mode, stored.proxy)));
+  const proxyBad = proxySelfTestFailed(run.last, run.proxyLast) || storedProxyBad;
   const proxyFailed = proxyFailedChecks(run.last, run.proxyLast);
   const staysOn = mode === "sealed" || mode === "approved-code";
   const noUa = !currentUserAgent();
@@ -251,7 +253,7 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
       </p>
       {run.last && failed.length > 0 && mode !== "approved-code" && <ul className="check-list" aria-label="Checks that failed">{failed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
       {proxyBad && <p className="selftest-status" role="status">{staysOn
-        ? "The separate applet frame failed its self-test (applets still use the previous frame, so they stay on)."
+        ? "The separate applet frame failed its self-test, so applets use the previous frame and stay on."
         : run.last?.mode === "failed"
           ? "The separate applet frame also failed its self-test."
           : "The separate applet frame failed its self-test."}</p>}

@@ -180,7 +180,7 @@ describe("the self-test, from a start", () => {
     expect(runState(run).proxyLast?.mode).toBe("failed");
     expect(run.gateNow()).toBe("closed");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("applets are off"), expect.any(String));
-    expect(warn.mock.calls.flat().join(" ")).not.toContain("leaving applets on");
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("falling back to the built-in frame");
     const { default: AppletSettings } = await import("../../views/AppletSettings");
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
     expect(screen.getByText(/Applets are off on this device/)).toBeTruthy();
@@ -190,7 +190,7 @@ describe("the self-test, from a start", () => {
     expect(screen.getByRole("list", { name: "Separate frame checks that failed" })).toBeTruthy();
   }, 15_000);
 
-  it("a timed-out or partial main-stage proxy report logs and shows in Settings while keeping applets on", async () => {
+  it("a timed-out or partial main-stage proxy report logs and shows in Settings while falling back to srcdoc", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     inShell(true);
     shell.discover = () => Promise.resolve(PROXY);
@@ -202,10 +202,10 @@ describe("the self-test, from a start", () => {
     expect(runState(run).last?.mode).toBe("sealed");
     expect(runState(run).proxyLast?.mode).toBe("failed");
     expect(run.gateNow()).toBe("sealed");
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaving applets on"), expect.any(String));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("falling back to the built-in frame"), expect.any(String));
     const { default: AppletSettings } = await import("../../views/AppletSettings");
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
-    expect(screen.getByText(/The separate applet frame failed its self-test \(applets still use the previous frame, so they stay on\)\./)).toBeTruthy();
+    expect(screen.getByText(/The separate applet frame failed its self-test, so applets use the previous frame and stay on\./)).toBeTruthy();
     expect(screen.getByRole("list", { name: "Separate frame checks that failed" })).toBeTruthy();
   }, 15_000);
 
@@ -285,7 +285,7 @@ describe("the self-test, from a start", () => {
     await passProxy();
     expect(runState(run).proxyLast?.mode).toBe("failed");
     expect(run.gateNow()).toBe("sealed");
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaving applets on"), expect.any(String));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("falling back to the built-in frame"), expect.any(String));
   }, 15_000);
 
   it("does not warn that applets stay on when storeSelfTest fails to persist on a fresh install", async () => {
@@ -310,7 +310,7 @@ describe("the self-test, from a start", () => {
     const logged = warn.mock.calls.flat().join(" ");
     expect(logged).toContain("applets are off");
     expect(logged).toContain("could not be saved");
-    expect(logged).not.toContain("leaving applets on");
+    expect(logged).not.toContain("falling back to the built-in frame");
     const { default: AppletSettings } = await import("../../views/AppletSettings");
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
     expect(screen.getByText("Applets are off on this device: the self-test passed, but its result could not be saved. Every note opens in the vault view.")).toBeTruthy();
@@ -389,7 +389,7 @@ describe("the self-test, from a start", () => {
     const logged = warn.mock.calls.flat().join(" ");
     expect(logged).toContain("applets are off");
     expect(logged).toContain("could not be saved");
-    expect(logged).not.toContain("leaving applets on");
+    expect(logged).not.toContain("falling back to the built-in frame");
     const { default: AppletSettings } = await import("../../views/AppletSettings");
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
     expect(screen.getByText("Applets are off on this device: the self-test passed, but its result could not be saved. Every note opens in the vault view.")).toBeTruthy();
@@ -457,7 +457,7 @@ describe("the self-test, from a start", () => {
     const logged = warn.mock.calls.flat().join(" ");
     expect(logged).toContain("applets are off");
     expect(logged).toContain("could not be saved");
-    expect(logged).not.toContain("leaving applets on");
+    expect(logged).not.toContain("falling back to the built-in frame");
     const { default: AppletSettings } = await import("../../views/AppletSettings");
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
     expect(screen.getByText("Applets are off on this device: the self-test passed, but its result could not be saved. Every note opens in the vault view.")).toBeTruthy();
@@ -488,7 +488,7 @@ describe("the self-test, from a start", () => {
     const logged = warn.mock.calls.flat().join(" ");
     expect(logged).toContain("applets are off");
     expect(logged).toContain("could not be saved");
-    expect(logged).not.toContain("leaving applets on");
+    expect(logged).not.toContain("falling back to the built-in frame");
   }, 15_000);
 
   it("uses the new result in memory when both setItem and removeItem fail over a stale pass", async () => {
@@ -518,7 +518,7 @@ describe("the self-test, from a start", () => {
     expect(run.gateNow()).toBe("approved-code");
     expect(gateView.getByTestId("gate").textContent).toBe("approved-code");
     const logged = warn.mock.calls.flat().join(" ");
-    expect(logged).toContain("leaving applets on");
+    expect(logged).toContain("falling back to the built-in frame");
     expect(logged).toContain("storage could not be updated");
   }, 15_000);
 
@@ -579,7 +579,7 @@ describe("the self-test, from a start", () => {
     const logged = warn.mock.calls.flat().join(" ");
     expect(logged).toContain("applets are off");
     expect(logged).toContain("no matching self-test result is stored");
-    expect(logged).not.toContain("leaving applets on");
+    expect(logged).not.toContain("falling back to the built-in frame");
     expect(logged).not.toContain("main self-test did not pass");
     const { default: AppletSettings } = await import("../../views/AppletSettings");
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
@@ -604,7 +604,7 @@ describe("the self-test, from a start", () => {
     const logged = warn.mock.calls.flat().join(" ");
     expect(logged).toContain("applets are off");
     expect(logged).toContain("user agent is empty");
-    expect(logged).not.toContain("leaving applets on");
+    expect(logged).not.toContain("falling back to the built-in frame");
     const { default: AppletSettings } = await import("../../views/AppletSettings");
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
     expect(screen.getByText("Applets are off on this device: the self-test passed, but the user agent is empty. Every note opens in the vault view.")).toBeTruthy();
@@ -633,7 +633,7 @@ describe("the self-test, from a start", () => {
     const logged = warn.mock.calls.flat().join(" ");
     expect(logged).toContain("applets are off");
     expect(logged).toContain("no matching self-test result is stored");
-    expect(logged).not.toContain("leaving applets on");
+    expect(logged).not.toContain("falling back to the built-in frame");
     const { default: AppletSettings } = await import("../../views/AppletSettings");
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
     expect(screen.getByText("Applets are off on this device: no matching self-test result is stored. Every note opens in the vault view.")).toBeTruthy();
@@ -656,6 +656,91 @@ describe("the self-test, from a start", () => {
     expect(runState(run).running).toBe(false);
     expect(runState(run).proxyLast?.mode).toBe("failed");
     expect(run.gateNow()).toBe("sealed");
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaving applets on"), expect.any(String));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("falling back to the built-in frame"), expect.any(String));
+  }, 15_000);
+
+  it("persists proxy result across restarts when either lane finishes first", async () => {
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    const first = await start();
+    const { proxyAllowedNow, readSelfTest } = await import("./gate");
+    await act(async () => { await first.run.whenGateKnown(); });
+    await pass();
+    // Srcdoc finished first: stored pass has no proxy field yet, so proxy hosts stay on srcdoc.
+    expect(readSelfTest()?.proxy).toBeUndefined();
+    expect(proxyAllowedNow()).toBe(false);
+    await passProxy();
+    expect(readSelfTest()?.proxy).toBe("sealed");
+    expect(proxyAllowedNow()).toBe(true);
+
+    // Next launch from stored pass: no re-run, and proxy hosts are allowed immediately.
+    cleanup();
+    const second = await start();
+    const gate2 = await import("./gate");
+    await act(async () => { await second.run.whenGateKnown(); });
+    expect(runState(second.run).running).toBe(false);
+    expect(gate2.proxyAllowedNow()).toBe(true);
+
+    // Proxy finishing before srcdoc persists proxy in the single write at finish().
+    cleanup();
+    localStorage.clear();
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const third = await start();
+    const gate3 = await import("./gate");
+    await act(async () => { await third.run.whenGateKnown(); });
+    await passProxy();
+    await pass();
+    expect(gate3.readSelfTest()?.mode).toBe("sealed");
+    expect(gate3.readSelfTest()?.proxy).toBe("failed");
+    expect(gate3.proxyAllowedNow()).toBe(false);
+
+    // Next launch after a persisted proxy failure: gate stays open, proxy stays off, Settings says so.
+    cleanup();
+    const fourth = await start();
+    const gate4 = await import("./gate");
+    await act(async () => { await fourth.run.whenGateKnown(); });
+    expect(fourth.run.gateNow()).toBe("sealed");
+    expect(gate4.proxyAllowedNow()).toBe(false);
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("The separate applet frame failed its self-test, so applets use the previous frame and stay on.")).toBeTruthy();
+  }, 15_000);
+
+  it("sets proxyCap when storage fails to record a proxy failure over a prior sealed proxy pass, and never overwrites a cleared pass", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    const { run } = await start();
+    const { SELFTEST_KEY, proxyAllowedNow, readSelfTest, storeSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    await passProxy();
+    expect(readSelfTest()?.proxy).toBe("sealed");
+    expect(proxyAllowedNow()).toBe(true);
+
+    // Re-run where proxy fails and setItem throws: stale stored proxy="sealed" must not allow proxy hosts.
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const setSpy = vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      origSetItem(k, v);
+    });
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    act(() => run.runSelfTest());
+    await pass();
+    await passProxy();
+    expect(proxyAllowedNow()).toBe(false);
+    expect(runState(run).proxyCap).toBe("failed");
+
+    // Re-run where another window clears storage before finishProxy completes: finishProxy must not resurrect it.
+    setSpy.mockRestore();
+    proxyOverride = null;
+    act(() => run.runSelfTest());
+    await pass();
+    act(() => { localStorage.removeItem(SELFTEST_KEY); });
+    await passProxy();
+    expect(readSelfTest()).toBeNull();
+    expect(run.gateNow()).toBe("closed");
+    expect(proxyAllowedNow()).toBe(false);
+    expect(storeSelfTest({ platform: run.PLATFORM, passedAt: "", appVersion: "x", userAgent: "y", mode: "sealed" })).toBe(true);
   }, 15_000);
 });
