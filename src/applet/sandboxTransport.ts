@@ -75,9 +75,9 @@ export function useSandboxOrigin(): string | null | undefined {
   return origin;
 }
 
-/** The proxy never answered a frame (a webview that won't frame loopback, a listener that died): there is none from here
- *  on, until the app starts again. Ignored once the proxy has already answered in this session (real hosts still call
- *  `recordProxyFailure()` and fall back on their own mount). */
+/** The proxy never answered the self-test's probe (a webview that won't frame loopback, a listener that died): there is
+ *  none from here on, until the app starts again. Ignored once the proxy has already answered in this session (real
+ *  hosts only fall back locally on their own mount). */
 export function proxyUnreachable() {
   if (known === null || answeredBefore) return;
   console.warn("sandbox proxy: no answer from it; frames stay srcdoc");

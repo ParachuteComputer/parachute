@@ -102,28 +102,11 @@ export function runDecision(mode: GateMode | "closed", status: "none" | "ok" | "
 
 /** Live in-memory facts from `selftest/run.tsx` so frame hosts (`frame.tsx`, `Embeds.tsx`) can check this window's
  *  proxy verdict without importing `run.tsx` (which imports `ProbeFrame` -> `frame.tsx`). Absent facts fail closed to
- *  srcdoc. Proxy verdicts are never persisted or shared across windows. */
+ *  srcdoc. Proxy verdicts are never persisted or shared across windows, and only the self-test sets them. */
 export type ProxyRunFacts = { platform: string; version: string | null; runtime: string | null; gateCap: GateMode | "closed" | null; proxyCap: "failed" | null; running: boolean; proxyRunning?: boolean; proxyMode: ProxyResult | null };
 let proxyFacts: ProxyRunFacts | null = null;
-let runtimeProxyFailed = false;
-const proxyFailureListeners = new Set<() => void>();
 export function setProxyRunFacts(facts: ProxyRunFacts | null): void {
   proxyFacts = facts;
-}
-/** Subscribe to runtime proxy failures reported by real hosts (used by `run.tsx` to update Settings immediately). */
-export function subscribeProxyFailure(cb: () => void): () => void {
-  proxyFailureListeners.add(cb);
-  return () => { proxyFailureListeners.delete(cb); };
-}
-/** Clear this window's host proxy failure latch when a fresh self-test or proxy probe begins. */
-export function clearProxyFailure(): void {
-  runtimeProxyFailed = false;
-}
-/** Mark this window's in-memory proxy verdict failed after a real host handshake timeout. Stays failed until restart
- *  or a manual re-check; never persisted. */
-export function recordProxyFailure(): void {
-  runtimeProxyFailed = true;
-  proxyFailureListeners.forEach((cb) => cb());
 }
 /** Whether real applet hosts in this window may run through the sandbox proxy right now (false falls back to srcdoc). */
 export function proxyAllowedNow(): boolean {
@@ -131,6 +114,6 @@ export function proxyAllowedNow(): boolean {
   if (!f || !f.version || !f.runtime || f.running || f.proxyRunning) return false;
   const stored = parseSelfTest(readSelfTestRaw());
   const mode = capGate(gateMode(f.platform, f.version, stored, currentUserAgent(), undefined, f.runtime), f.gateCap);
-  if (mode === "closed" || f.proxyCap === "failed" || runtimeProxyFailed) return false;
+  if (mode === "closed" || f.proxyCap === "failed") return false;
   return proxyPassedFor(mode, f.proxyMode);
 }

@@ -15,8 +15,8 @@ import type { Resolved } from "./needs";
 import { judge, loadedAgain, probing } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
-import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxySrc, proxyUnreachable, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme } from "./sandboxTransport";
-import { proxyAllowedNow, recordProxyFailure } from "./selftest/gate";
+import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxySrc, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme } from "./sandboxTransport";
+import { proxyAllowedNow } from "./selftest/gate";
 
 const schemeOf = (t: Record<string, string>): ProxyScheme | undefined => (t.scheme === "light" || t.scheme === "dark" ? t.scheme : undefined);
 
@@ -67,6 +67,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   // even when srcDoc is unchanged, and `sent` marks whether `loadInProxy` has already been posted to this proxy load.
   const proxySession = useRef<{ el: HTMLIFrameElement; src: string; token: string; doc: string | null; docToken: string | null; sent: boolean } | null>(null);
   const [docToken, setDocToken] = useState<string | null>(null);
+  const [proxyAttempt, setProxyAttempt] = useState(0);
   // Updated synchronously in the message listener and session lifecycle helpers so the handshake timeout never relies on React state or effect cleanup timing.
   const sessionTokenRef = useRef<string | null>(null);
   const ackedTokenRef = useRef<string | null>(null);
@@ -136,7 +137,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         // sandbox.js binds at most one document per proxy page load: reload it so a queued document-level
         // securitypolicyviolation from the previous document can never fire on the replacement's document.
         resetProxy();
-        if (matches) s.el.src = expected;
+        if (matches) {
+          s.el.src = expected;
+          setProxyAttempt((n) => n + 1);
+        }
       } else if (s && !matches) {
         resetProxy();
       } else {
@@ -361,7 +365,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     /** Through the proxy: it has answered (its page runs, and took a document). */ answered,
     /** Through the proxy: live session token ref updated synchronously with rotation/reset. */ sessionTokenRef,
     /** Through the proxy: latest token acknowledged by sandbox.js via `px:ack` (updated synchronously before applet code runs). */ ackedTokenRef,
-    /** Through the proxy: the live session token for the document currently sent (null while reloading). */ sessionToken: via ? docToken : null };
+    /** Through the proxy: increments when a replacement document triggers a fresh proxy navigation. */ proxyAttempt };
 }
 
 /** Pick the sandbox proxy transport once per host mount (`AppletFrame`, `EmbedIframe`). Returns `undefined` briefly
@@ -390,71 +394,54 @@ export function useHostProxyOrigin(): { via: string | null | undefined; fallback
   return { via, fallback };
 }
 
-/** Queue `cb` behind already-queued window messages: uses a `MessageChannel` post (same posted-message FIFO turn without
- *  timer clamping), falling back to `setTimeout(0)` when `MessageChannel` is unavailable. Returns a cancel function. */
-function yieldAfterMessages(cb: () => void): () => void {
-  if (typeof MessageChannel !== "undefined") {
-    const ch = new MessageChannel();
-    ch.port1.onmessage = () => {
-      ch.port1.close();
-      ch.port2.close();
-      cb();
-    };
-    ch.port2.postMessage(null);
-    return () => {
-      ch.port1.onmessage = null;
-      ch.port1.close();
-      ch.port2.close();
-    };
-  }
-  const id = window.setTimeout(cb, 0);
-  return () => window.clearTimeout(id);
-}
+/** How long a real host (`AppletFrame`, `EmbedIframe`) waits after setting the proxy `src` for `sandbox.js`'s `px:ack`
+ *  before switching just that mount to `srcdoc`. */
+export const HOST_PROXY_TIMEOUT_MS = 8_000;
 
-/** Real-host handshake timeout (reuses ProbeFrame's `PROXY_ANSWER_MS`): measures only sandbox.js's `px:ack`
- *  acknowledgement of `px:load` for a real (non-null) `sessionToken` (never an applet reply), and never arms while
- *  `sessionToken` is null. Captures the token when armed, clears the timer and any pending yield synchronously in
- *  layout cleanup (Suspense hide, unmount, token change), and ignores a fired callback whose captured token is no longer
- *  current. Reads synchronously updated session and acknowledgement refs AND yields behind already-queued window
- *  messages via `MessageChannel` (`setTimeout(0)` fallback) before judging, so a `px:ack` posted before the deadline
- *  still counts if delivery was delayed. If still unacknowledged, calls `proxyUnreachable()`, records an in-memory
- *  failure for this window so later mounts stay on srcdoc until restart or a manual re-check, and falls back this mount
- *  to srcdoc. */
+/** Local per-mount handshake timeout for `AppletFrame` and `EmbedIframe`: armed once per mount attempt when the proxy
+ *  `src` is set (never waiting for `load` or a session token, so a stalled navigation is covered too), and re-armed
+ *  only when a replacement document triggers a proxy reload (`reloadKey`). Measures only `sandbox.js`'s `px:ack` for
+ *  the active session token. Cleanup (Suspense hide, unmount, stop, or reload) clears both timers and advances the
+ *  attempt counter so a stale callback does nothing. Yields with a plain `setTimeout(0)` before judging so an
+ *  already-queued `px:ack` can run first. On timeout, switches only this mount to `srcdoc`; it never calls
+ *  `proxyUnreachable()` or sets a window-wide proxy verdict. */
 export function useProxyHandshakeTimeout(
   via: string | null | undefined,
-  sessionToken: string | null,
   sessionTokenRef: { readonly current: string | null },
   ackedTokenRef: { readonly current: string | null },
   stopped: false | "named" | "unnamed",
   fallback: () => void,
+  reloadKey = 0,
 ) {
+  const attemptRef = useRef(0);
   const fallbackRef = useRef(fallback);
   useLayoutEffect(() => { fallbackRef.current = fallback; }, [fallback]);
   useLayoutEffect(() => {
-    if (!via || stopped || sessionToken === null) return;
-    const token = sessionToken;
-    if (ackedTokenRef.current === token) return;
-    let cancelled = false;
-    let cancelYield: (() => void) | null = null;
-    const isPending = () => !cancelled && sessionTokenRef.current === token && ackedTokenRef.current !== token;
+    if (!via || stopped) return;
+    const attempt = ++attemptRef.current;
+    let yieldTimer: number | null = null;
+    const isPending = () => {
+      if (attemptRef.current !== attempt) return false;
+      const token = sessionTokenRef.current;
+      return token === null || ackedTokenRef.current !== token;
+    };
     const t = window.setTimeout(() => {
       if (!isPending()) return;
-      // Yield behind already-queued window messages so a px:ack posted before the deadline still counts.
-      cancelYield = yieldAfterMessages(() => {
-        cancelYield = null;
+      yieldTimer = window.setTimeout(() => {
+        yieldTimer = null;
         if (!isPending()) return;
-        proxyUnreachable();
-        recordProxyFailure();
         fallbackRef.current();
-      });
-    }, PROXY_ANSWER_MS);
+      }, 0);
+    }, HOST_PROXY_TIMEOUT_MS);
     return () => {
-      cancelled = true;
+      if (attemptRef.current === attempt) attemptRef.current += 1;
       window.clearTimeout(t);
-      cancelYield?.();
-      cancelYield = null;
+      if (yieldTimer !== null) {
+        window.clearTimeout(yieldTimer);
+        yieldTimer = null;
+      }
     };
-  }, [via, sessionToken, sessionTokenRef, ackedTokenRef, stopped]);
+  }, [via, stopped, reloadKey, sessionTokenRef, ackedTokenRef]);
 }
 
 /**
@@ -478,8 +465,8 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   const { via, fallback } = useHostProxyOrigin();
   // the Look's own faces are in the srcdoc as they are now (frameCss.ts fontsFor): the same moment's are what it was made with
   const { srcDoc, baked } = useMemo(() => ({ srcDoc: frameSrcDoc(html, { page: !sized, sheet }), baked: lookFontsNow() }), [html, sized, sheet]);
-  const { frame, stopped, onLoad, srcDoc: liveDoc, src, sessionToken, sessionTokenRef, ackedTokenRef } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, onSession, onReport, sheet, shown: via === undefined ? false : shown, fonts: baked, via: via ?? null });
-  useProxyHandshakeTimeout(via, sessionToken, sessionTokenRef, ackedTokenRef, stopped, fallback);
+  const { frame, stopped, onLoad, srcDoc: liveDoc, src, sessionTokenRef, ackedTokenRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, onSession, onReport, sheet, shown: via === undefined ? false : shown, fonts: baked, via: via ?? null });
+  useProxyHandshakeTimeout(via, sessionTokenRef, ackedTokenRef, stopped, fallback, proxyAttempt);
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; onElementRef.current?.(el); }, [frame]);

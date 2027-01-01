@@ -824,11 +824,12 @@ describe("the self-test, from a start", () => {
     expect(run.gateNow()).toBe("sealed");
   }, 15_000);
 
-  it("shows this window's in-memory proxy verdict in Settings, including runtime failure until manual re-check, ignoring stored proxy fields", async () => {
+  it("shows this window's in-memory proxy verdict in Settings until manual re-check, ignoring stored proxy fields", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     inShell(true);
     shell.discover = () => Promise.resolve(PROXY);
     const { run } = await start();
-    const { SELFTEST_KEY, proxyAllowedNow, recordProxyFailure } = await import("./gate");
+    const { SELFTEST_KEY, proxyAllowedNow } = await import("./gate");
     await act(async () => { await run.whenGateKnown(); });
     await pass();
     await passProxy();
@@ -846,17 +847,71 @@ describe("the self-test, from a start", () => {
     const view = render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
     expect(view.queryByText(/The separate applet frame failed its self-test/)).toBeNull();
 
-    // A handshake failure in this window flips this window's verdict to failed and Settings shows it until re-check.
-    act(() => { recordProxyFailure(); });
+    // A failing proxy lane during a rerun flips this window's verdict to failed and Settings shows it until re-check.
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    act(() => { run.runSelfTest(); });
+    await pass();
+    await passProxy();
     expect(proxyAllowedNow()).toBe(false);
     expect(view.getByText("The separate applet frame failed its self-test, so applets use the previous frame and stay on.")).toBeTruthy();
 
     // A manual re-check clears the failure when the probe passes again.
+    proxyOverride = null;
     act(() => { run.runSelfTest(); });
     await pass();
     await passProxy();
     expect(proxyAllowedNow()).toBe(true);
     expect(view.queryByText(/The separate applet frame failed its self-test/)).toBeNull();
+  }, 15_000);
+
+  it("keeps failing checks from a startup-only proxy probe when another window narrows or closes the gate (Claude N2)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    localStorage.setItem("parachute.applets.selftest.v1", JSON.stringify({
+      platform: (await import("./gate")).platformName(navigator.userAgent),
+      passedAt: "2026-12-01T00:00:00.000Z",
+      appVersion: "test-version",
+      userAgent: navigator.userAgent,
+      mode: "sealed",
+      runtime: "test-runtime",
+    }));
+    const { run } = await start();
+    const { SELFTEST_KEY, proxyAllowedNow } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    await act(async () => { await Promise.resolve(); });
+    await passProxy();
+    expect(runState(run).last).toBeNull();
+    expect(runState(run).proxyBaseMode).toBe("sealed");
+    expect(runState(run).proxyLast?.mode).toBe("approved-code");
+    expect(runState(run).proxyCap).toBe("failed");
+    expect(proxyAllowedNow()).toBe(false);
+
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    const view = render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+
+    // Narrow the stored pass to approved-code: failing WebRTC checks must stay visible.
+    const approved = { ...JSON.parse(localStorage.getItem(SELFTEST_KEY)!), mode: "approved-code" };
+    act(() => {
+      localStorage.setItem(SELFTEST_KEY, JSON.stringify(approved));
+      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: JSON.stringify(approved) }));
+    });
+    expect(run.gateNow()).toBe("approved-code");
+    expect(view.getByText("The separate applet frame failed its self-test, so applets use the previous frame and stay on.")).toBeTruthy();
+    const narrowedList = view.getByRole("list", { name: "Separate frame checks that failed" });
+    expect(narrowedList.textContent).toMatch(/WebRTC/i);
+
+    // Clear the stored pass: warning and failing WebRTC checks must stay visible (without "stay on").
+    act(() => {
+      localStorage.removeItem(SELFTEST_KEY);
+      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: null }));
+    });
+    expect(run.gateNow()).toBe("closed");
+    expect(view.getByText("The separate applet frame failed its self-test.")).toBeTruthy();
+    expect(view.queryByText(/stay on/i)).toBeNull();
+    const closedList = view.getByRole("list", { name: "Separate frame checks that failed" });
+    expect(closedList.textContent).toMatch(/WebRTC/i);
   }, 15_000);
 
   it("compares the proxy verdict in Settings against the live gate when another window changes the stored pass (Codex N2)", async () => {
@@ -968,11 +1023,12 @@ describe("proxyStatus", () => {
   const sealed = { pass: true, mode: "sealed" as const, checks: [check("webrtc", true), check("navTop", true)] };
   const approved = { pass: true, mode: "approved-code" as const, checks: [check("webrtc", false), check("webrtcChild", false), check("navTop", true)] };
   const failed = { pass: false, mode: "failed" as const, checks: [check("webrtc", false), check("navTop", false)] };
-  const runOf = (patch: Partial<{ running: boolean; proxyRunning: boolean; last: typeof sealed | typeof approved | typeof failed | null; proxyLast: typeof sealed | typeof approved | typeof failed | null; proxyCap: "failed" | null }>) => ({
+  const runOf = (patch: Partial<{ running: boolean; proxyRunning: boolean; last: typeof sealed | typeof approved | typeof failed | null; proxyLast: typeof sealed | typeof approved | typeof failed | null; proxyBaseMode: "sealed" | "approved-code" | null; proxyCap: "failed" | null }>) => ({
     running: false,
     proxyRunning: false,
     last: null,
     proxyLast: null,
+    proxyBaseMode: null,
     proxyCap: null,
     ...patch,
   });
@@ -997,6 +1053,14 @@ describe("proxyStatus", () => {
     { name: "closed live + approved-code main + approved-code proxy", mode: "closed" as const, run: runOf({ last: approved, proxyLast: approved }), allowed: false, bad: false, failed: [] },
     { name: "sealed live while main run is active", mode: "sealed" as const, run: runOf({ running: true, last: sealed, proxyLast: failed, proxyCap: "failed" }), allowed: false, bad: false, failed: [] },
     { name: "sealed live while proxy run is active", mode: "sealed" as const, run: runOf({ proxyRunning: true, last: sealed, proxyLast: null }), allowed: false, bad: false, failed: [] },
+    { name: "startup-only sealed probe healthy", mode: "sealed" as const, run: runOf({ last: null, proxyBaseMode: "sealed", proxyLast: sealed }), allowed: true, bad: false, failed: [] },
+    { name: "startup-only approved-code probe healthy", mode: "approved-code" as const, run: runOf({ last: null, proxyBaseMode: "approved-code", proxyLast: approved }), allowed: true, bad: false, failed: [] },
+    { name: "startup-only sealed base + approved-code proxy + narrowed live gate (Claude N2)", mode: "approved-code" as const, run: runOf({ last: null, proxyBaseMode: "sealed", proxyLast: approved, proxyCap: "failed" }), allowed: false, bad: true, failed: ["webrtc", "webrtcChild"] },
+    { name: "startup-only sealed base + approved-code proxy + closed live gate (Claude N2)", mode: "closed" as const, run: runOf({ last: null, proxyBaseMode: "sealed", proxyLast: approved, proxyCap: "failed" }), allowed: false, bad: true, failed: ["webrtc", "webrtcChild"] },
+    { name: "startup-only sealed base + failed proxy + closed live gate", mode: "closed" as const, run: runOf({ last: null, proxyBaseMode: "sealed", proxyLast: failed, proxyCap: "failed" }), allowed: false, bad: true, failed: ["webrtc", "navTop"] },
+    { name: "startup-only approved-code base + failed proxy + closed live gate (hides WebRTC)", mode: "closed" as const, run: runOf({ last: null, proxyBaseMode: "approved-code", proxyLast: failed, proxyCap: "failed" }), allowed: false, bad: true, failed: ["navTop"] },
+    { name: "startup-only approved-code base + approved-code proxy + closed live gate", mode: "closed" as const, run: runOf({ last: null, proxyBaseMode: "approved-code", proxyLast: approved }), allowed: false, bad: false, failed: [] },
+    { name: "startup-only approved-code base + approved-code proxy + widened live gate", mode: "sealed" as const, run: runOf({ last: null, proxyBaseMode: "approved-code", proxyLast: approved }), allowed: false, bad: true, failed: ["webrtc", "webrtcChild"] },
   ])("$name", async ({ mode, run, allowed, bad, failed: expectedIds }) => {
     const { proxyStatus } = await import("./run");
     const res = proxyStatus(mode, run, allowed);
