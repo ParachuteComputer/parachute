@@ -153,8 +153,6 @@ pub(crate) const TOKENS_FILE: &str = "service-tokens.json";
 /// Held across every read, change and write of `service-tokens.json` (the broker's, and a vault's sign-out:
 /// [`forget_hub_services`]), so a token moved to the device secret can't write back one a sign-out just removed.
 pub(crate) static TOKENS_LOCK: Mutex<()> = Mutex::new(());
-/// Latest user-facing notice recorded when `service-tokens.json` was corrupt and moved aside, keyed by file path.
-static TOKENS_PROBLEM: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 pub(crate) const LOG_DIR: &str = "service-log";
 /// The posts each applet made on Techne (program.rs `CREATE_POST`), the only ones it may delete.
 pub(crate) const POSTS_DIR: &str = "techne-posts";
@@ -1171,12 +1169,9 @@ pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slot
             Err(e) => return Err(e),
         }
         remove_corrupt_files(dir, TOKENS_FILE)?;
-        clear_tokens_problem(&tokens_path);
     } else if !tokens.is_empty() || !slots.is_empty() || !subjects.is_empty() {
-        let mut had_problem = false;
         if tokens_path.exists() {
-            let (mut all, problem) = read_tokens_map_with(&tokens_path)?;
-            had_problem = problem.is_some();
+            let mut all = read_tokens_map(&tokens_path)?;
             let mut changed = false;
             for slot in tokens.iter().map(|(subject, id, url)| token_slot(subject, id, url)).chain(slots.iter().cloned()) {
                 if all.remove(&slot).is_some() {
@@ -1196,13 +1191,6 @@ pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slot
             } else if changed {
                 write_json(&tokens_path, &all)?;
             }
-        }
-        remove_corrupt_files(dir, TOKENS_FILE)?;
-        if had_problem {
-            record_tokens_problem(
-                &tokens_path,
-                "Saved service sign-ins couldn't be read and were cleared when signing out. Sign in again to restore them.".into(),
-            );
         }
     }
     drop(tokens_held);
@@ -1270,65 +1258,81 @@ pub struct LogLine {
 
 // ── files in the app's data directory ──
 
-/// Move a corrupt token file aside as `<name>.corrupt-<ts>` (never deleting it silently).
+fn parent_dir(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."))
+}
+
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(parent_dir(path)) {
+        let _ = d.sync_all();
+    }
+}
+
+/// Copy corrupt token bytes to `<name>.corrupt-<ts>` using `create_new(true)` (never overwrites or follows a link).
+/// The original `path` stays intact until the replacement is atomically renamed over it.
 /// Callers must hold [`TOKENS_LOCK`].
-fn corrupt_aside_path(path: &Path) -> std::path::PathBuf {
+fn backup_corrupt(path: &Path, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(TOKENS_FILE);
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut aside = parent.join(format!("{name}.corrupt-{ts}"));
-    let mut n = 1u32;
-    while aside.exists() {
-        aside = parent.join(format!("{name}.corrupt-{ts}-{n}"));
-        n += 1;
-    }
-    aside
-}
-
-fn sync_parent_dir(path: &Path) {
+    let parent = parent_dir(path);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
     #[cfg(unix)]
-    if let Some(d) = path.parent().and_then(|p| std::fs::File::open(p).ok()) {
-        let _ = d.sync_all();
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut n = 0u32;
+    loop {
+        let aside = if n == 0 {
+            parent.join(format!("{name}.corrupt-{ts}"))
+        } else {
+            parent.join(format!("{name}.corrupt-{ts}-{n}"))
+        };
+        match opts.open(&aside) {
+            Ok(mut f) => {
+                let res = f.write_all(bytes).and_then(|()| f.sync_all());
+                drop(f);
+                if let Err(e) = res {
+                    let _ = std::fs::remove_file(&aside);
+                    return Err(e);
+                }
+                sync_parent_dir(path);
+                return Ok(aside);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(e),
+        }
     }
 }
 
-fn rename_corrupt(path: &Path) -> std::io::Result<std::path::PathBuf> {
-    let aside = corrupt_aside_path(path);
-    std::fs::rename(path, &aside)?;
-    sync_parent_dir(path);
-    Ok(aside)
-}
-
-/// Write `valid` entries to a synced temp file first, then rename the corrupt original aside to `*.corrupt-<ts>`,
-/// then atomically rename the temp file into `path`. A write or rename failure leaves `path` intact.
-fn replace_corrupt_keeping(path: &Path, valid: &BTreeMap<String, String>) -> std::io::Result<std::path::PathBuf> {
+/// Copy `corrupt_bytes` to a new `*.corrupt-<ts>` file first, then write `valid` entries to a synced temp file and
+/// atomically rename it over `path`. The original is never renamed away first.
+fn replace_corrupt_keeping(path: &Path, corrupt_bytes: &[u8], valid: &BTreeMap<String, String>) -> std::io::Result<std::path::PathBuf> {
     use std::io::Write;
+    let aside = backup_corrupt(path, corrupt_bytes)?;
     let bytes = serde_json::to_vec(valid).map_err(std::io::Error::other)?;
-    let (tmp, mut f) = crate::saved::temp_beside(path, || format!("{}-{}", crate::saved::run_word(), crate::saved::random_word()))?;
+    let (tmp, mut f) = match crate::saved::temp_beside(path, || format!("{}-{}", crate::saved::run_word(), crate::saved::random_word())) {
+        Ok(pair) => pair,
+        Err(e) => {
+            let _ = std::fs::remove_file(&aside);
+            return Err(e);
+        }
+    };
     let wrote = f.write_all(&bytes).and_then(|()| f.sync_all());
     drop(f);
-    if let Err(e) = wrote {
+    if let Err(e) = wrote.and_then(|()| std::fs::rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    let aside = corrupt_aside_path(path);
-    if let Err(e) = std::fs::rename(path, &aside) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::rename(&aside, path);
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&aside);
         return Err(e);
     }
     sync_parent_dir(path);
     Ok(aside)
 }
 
-/// Delete any `<name>.corrupt-*` backups beside `service-tokens.json` on sign-out.
+/// Delete any `<name>.corrupt-*` backups beside `service-tokens.json` on last-vault sign-out.
 /// Callers must hold [`TOKENS_LOCK`].
 fn remove_corrupt_files(dir: &Path, name: &str) -> std::io::Result<()> {
     let prefix = format!("{name}.corrupt-");
@@ -1366,23 +1370,39 @@ fn remove_corrupt_files(dir: &Path, name: &str) -> std::io::Result<()> {
     }
 }
 
-fn record_tokens_problem(path: &Path, msg: String) {
-    TOKENS_PROBLEM.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), msg);
+/// Sorted filenames of `<name>.corrupt-*` backups currently present on disk beside `path`.
+fn corrupt_backup_names(path: &Path) -> Vec<String> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(TOKENS_FILE);
+    let prefix = format!("{name}.corrupt-");
+    let Ok(entries) = std::fs::read_dir(parent_dir(path)) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(&prefix))
+        .collect();
+    names.sort();
+    names
 }
 
-pub(crate) fn clear_tokens_problem(path: &Path) {
-    TOKENS_PROBLEM.lock().unwrap_or_else(|e| e.into_inner()).remove(path);
+fn format_backup_list(backups: &[String]) -> Option<String> {
+    match backups {
+        [] => None,
+        [one] => Some(format!("a backup is kept at {one}")),
+        many => Some(format!("backups are kept at {}", many.join(", "))),
+    }
 }
 
-/// Latest notice recorded when the token file at `path` was corrupt and moved aside.
+/// Notice listing every `*.corrupt-*` backup currently on disk beside `path`, never from a cached name.
 pub fn tokens_problem_for(path: &Path) -> Option<String> {
-    TOKENS_PROBLEM.lock().unwrap_or_else(|e| e.into_inner()).get(path).cloned()
+    let backups = corrupt_backup_names(path);
+    format_backup_list(&backups).map(|where_kept| {
+        format!("Some saved service sign-ins couldn't be read; {where_kept}. Sign in again to restore them.")
+    })
 }
 
-/// Read `service-tokens.json` strictly on I/O errors while recovering from malformed JSON by moving the file aside
-/// as `*.corrupt-<ts>`, logging a warning, and returning the notice alongside the valid entries (callers hold
-/// [`TOKENS_LOCK`]). Non-object or unparseable files yield an empty map; object entries that aren't strings are
-/// skipped while valid sibling entries are written to a synced temp file before the original is renamed aside.
+/// Read `service-tokens.json` strictly on I/O errors while recovering from malformed JSON by copying the corrupt
+/// bytes to a new `*.corrupt-<ts>` file and atomically replacing `path` with the surviving entries (or `{}`).
+/// Callers hold [`TOKENS_LOCK`].
 pub(crate) fn read_tokens_map_with(path: &Path) -> std::io::Result<(BTreeMap<String, String>, Option<String>)> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -1406,45 +1426,41 @@ pub(crate) fn read_tokens_map_with(path: &Path) -> std::io::Result<(BTreeMap<Str
             if bad == 0 {
                 return Ok((valid, None));
             }
-            let aside = if valid.is_empty() {
-                rename_corrupt(path)?
-            } else {
-                replace_corrupt_keeping(path, &valid)?
-            };
-            let aside_name = aside.file_name().and_then(|n| n.to_str()).unwrap_or("service-tokens.json.corrupt");
+            let aside = replace_corrupt_keeping(path, &bytes, &valid)?;
+            let backups = corrupt_backup_names(path);
+            let where_kept = format_backup_list(&backups).unwrap_or_else(|| "a backup was saved".into());
             log::warn!(
-                "saved service tokens file had {bad} corrupt entr{} and was moved aside to {}; valid entries kept and corrupt entries treated as absent",
+                "saved service tokens file had {bad} corrupt entr{} and was copied to {}; valid entries kept and corrupt entries treated as absent",
                 if bad == 1 { "y" } else { "ies" },
                 aside.display()
             );
             let msg = format!(
-                "{bad} saved service sign-in{} couldn't be read; the original file was moved aside to {aside_name}. Sign in again to restore it.",
+                "{bad} saved service sign-in{} couldn't be read; {where_kept}. Sign in again to restore it.",
                 if bad == 1 { "" } else { "s" }
             );
             Ok((valid, Some(msg)))
         }
         _ => {
-            let aside = rename_corrupt(path)?;
-            let aside_name = aside.file_name().and_then(|n| n.to_str()).unwrap_or("service-tokens.json.corrupt");
+            let empty = BTreeMap::new();
+            let aside = replace_corrupt_keeping(path, &bytes, &empty)?;
+            let backups = corrupt_backup_names(path);
+            let where_kept = format_backup_list(&backups).unwrap_or_else(|| "a backup was saved".into());
             log::warn!(
-                "saved service tokens file was corrupt and moved aside to {}; treating saved tokens as absent so you can sign in again",
+                "saved service tokens file was corrupt and copied to {}; treating saved tokens as absent so you can sign in again",
                 aside.display()
             );
             let msg = format!(
-                "Saved service sign-ins couldn't be read and were moved aside to {aside_name}. Sign in again to restore them."
+                "Saved service sign-ins couldn't be read; {where_kept}. Sign in again to restore them."
             );
-            Ok((BTreeMap::new(), Some(msg)))
+            Ok((empty, Some(msg)))
         }
     }
 }
 
-/// Read `service-tokens.json`, moving corrupt data aside as `*.corrupt-<ts>` and recording a UI notice.
+/// Read `service-tokens.json`, backing up corrupt data to `*.corrupt-<ts>` and atomically replacing `path`.
 /// Callers must hold [`TOKENS_LOCK`].
 pub(crate) fn read_tokens_map(path: &Path) -> std::io::Result<BTreeMap<String, String>> {
-    let (map, problem) = read_tokens_map_with(path)?;
-    if let Some(msg) = problem {
-        record_tokens_problem(path, msg);
-    }
+    let (map, _) = read_tokens_map_with(path)?;
     Ok(map)
 }
 
@@ -2292,7 +2308,6 @@ impl Broker {
         };
         write_json(&path, &all).map_err(|_| no("storage", "The token couldn't be kept."))?;
         if kept {
-            clear_tokens_problem(&path);
             self.noted(subject, Some(&slot), None);
         }
         Ok(())
@@ -3734,16 +3749,26 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"{not valid json");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{}", "wholly corrupt file is atomically replaced with empty object");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(backups[0].path()).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         assert!(tokens_problem_for(&path).is_some());
         assert!(!b.token_has(&k, "applet-a", &matrix()).unwrap());
         assert!(!b.oauth_any("applet-a").unwrap());
-        // Signing in / saving a new token recovers cleanly, clears the notice, and leaves the backup file untouched.
+        // Signing in / saving a new token recovers cleanly while leaving the backup file untouched and visible for any other lost sign-ins.
         b.token_set("applet-a", &matrix(), Some("syt_secret")).unwrap();
         assert!(b.token_has(&k, "applet-a", &matrix()).unwrap());
-        assert!(tokens_problem_for(&path).is_none(), "saving a new token clears the stale problem notice");
+        let b1_name = backups[0].file_name().into_string().unwrap();
+        assert!(
+            tokens_problem_for(&path).is_some_and(|m| m.contains(&b1_name)),
+            "backup notice stays visible from disk for other lost sign-ins until last-vault sign-out"
+        );
         assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"{not valid json");
 
-        // Partially corrupt JSON object: valid sibling survives, corrupt entry is treated as absent, original moved aside.
+        // Partially corrupt JSON object: valid sibling survives, corrupt entry is treated as absent, original copied to backup and replaced atomically.
         let d2 = dir("tokens-corrupt-partial");
         let path2 = d2.join(TOKENS_FILE);
         std::fs::create_dir_all(&d2).unwrap();
@@ -3771,8 +3796,8 @@ mod tests {
         assert_eq!(backups2.len(), 1);
         assert_eq!(std::fs::read(backups2[0].path()).unwrap(), mixed_bytes);
 
-        // forget_hub_services (with last_on_device = false) removes the vault's data, deletes all *.corrupt-* backups,
-        // and still clears logs and posts without leaving a dangling notice naming a deleted backup.
+        // Partial sign-out (last_on_device = false) never touches *.corrupt-* backups, recovers a corrupt file to `{}`,
+        // clears logs and posts, and the notice lists every backup present on disk right now.
         std::fs::write(&path, b"{truncated").unwrap();
         forget_hub_services(
             &d,
@@ -3786,30 +3811,65 @@ mod tests {
         assert!(!path.exists());
         assert!(!log_file.exists(), "logs are still removed when service-tokens.json was corrupt");
         assert!(!post_file.exists(), "post indexes are still removed when service-tokens.json was corrupt");
-        let backups_after: Vec<_> = std::fs::read_dir(&d)
+        let mut backup_names_after: Vec<String> = std::fs::read_dir(&d)
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().starts_with("service-tokens.json.corrupt-"))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("service-tokens.json.corrupt-"))
             .collect();
-        assert!(backups_after.is_empty(), "sign-out deletes corrupt backups: {backups_after:?}");
-        assert!(tokens_problem_for(&path).is_some_and(|m| m.contains("cleared when signing out") && !m.contains(".corrupt-")));
+        backup_names_after.sort();
+        assert_eq!(backup_names_after.len(), 2, "partial sign-out must keep existing and new backups: {backup_names_after:?}");
+        let notice = tokens_problem_for(&path).expect("notice must list backups on disk");
+        for name in &backup_names_after {
+            assert!(notice.contains(name), "notice {notice:?} should list {name}");
+        }
 
-        // Partial sign-out on d2 removes the *.corrupt-* backup while preserving the other vault's valid token.
+        // Notice reflects disk dynamically: deleting one backup removes it from the notice without any cached name.
+        std::fs::remove_file(d.join(&backup_names_after[0])).unwrap();
+        let notice_after_del = tokens_problem_for(&path).expect("remaining backup still listed");
+        assert!(
+            notice_after_del.contains(&format!("a backup is kept at {}.", backup_names_after[1])),
+            "notice must list only the remaining backup: {notice_after_del:?} (deleted {}, kept {})",
+            backup_names_after[0],
+            backup_names_after[1]
+        );
+
+        // Partial sign-out on d2 preserves both the *.corrupt-* backup and the other vault's valid token.
         forget_hub_services(&d2, &[], &[], &["applet-bad".into()], &[], false).unwrap();
         let backups2_after: Vec<_> = std::fs::read_dir(&d2)
             .unwrap()
             .filter_map(|e| e.ok())
             .filter(|e| e.file_name().to_string_lossy().starts_with("service-tokens.json.corrupt-"))
             .collect();
-        assert!(backups2_after.is_empty(), "partial sign-out deletes corrupt backups: {backups2_after:?}");
+        assert_eq!(backups2_after.len(), 1, "partial sign-out must not touch backups: {backups2_after:?}");
         assert!(b2.token_has(&k, "applet-good", &matrix()).unwrap());
 
-        // last_on_device = true deletes leftover *.corrupt-* backups even when service-tokens.json is absent and clears the notice.
+        // last_on_device = true deletes all *.corrupt-* backups (even when service-tokens.json is absent) and clears the notice.
         let leftover = d.join("service-tokens.json.corrupt-999");
         std::fs::write(&leftover, b"secret").unwrap();
         forget_hub_services(&d, &[], &[], &[], &[], true).unwrap();
         assert!(!leftover.exists());
         assert!(tokens_problem_for(&path).is_none());
+
+        // Backup creation uses create_new and never overwrites an existing file at the same timestamp.
+        let d4 = dir("tokens-corrupt-collision");
+        let path4 = d4.join(TOKENS_FILE);
+        std::fs::create_dir_all(&d4).unwrap();
+        let ts_now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let pre = d4.join(format!("service-tokens.json.corrupt-{ts_now}"));
+        let pre_next = d4.join(format!("service-tokens.json.corrupt-{}", ts_now + 1));
+        std::fs::write(&pre, b"existing-0").unwrap();
+        std::fs::write(&pre_next, b"existing-1").unwrap();
+        std::fs::write(&path4, b"{bad").unwrap();
+        let (parsed4, _) = read_tokens_map_with(&path4).unwrap();
+        assert!(parsed4.is_empty());
+        assert_eq!(std::fs::read(&path4).unwrap(), b"{}");
+        assert_eq!(std::fs::read(&pre).unwrap(), b"existing-0");
+        assert_eq!(std::fs::read(&pre_next).unwrap(), b"existing-1");
+        assert_eq!(corrupt_backup_names(&path4).len(), 3);
 
         // Genuine non-InvalidData I/O errors still fail and leave the path untouched.
         let d3 = dir("tokens-io-err");

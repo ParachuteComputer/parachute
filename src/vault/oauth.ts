@@ -14,7 +14,7 @@ import {
   PendingApprovalError, deriveCodeChallenge, discoverAuthServer, generateCodeVerifier, generateState, registerClient,
   type TokenResponse,
 } from "@openparachute/surface-client";
-import { isLoopback } from "./address";
+import { exactOrigin, isLoopback } from "./address";
 import { canList, levelIn, LIST_SCOPE, scopeFor, type Level, type Parachute } from "./parachute";
 import { servedBy } from "./hosted";
 import { registerVaultForgetter } from "./forget";
@@ -162,6 +162,27 @@ const pendingKey = (state: string) => `${PENDING_PREFIX}${state}`;
 const isValidState = (state: unknown): state is string => typeof state === "string" && state.length > 0 && state.length <= MAX_STATE_LEN;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isOptStr = (v: unknown) => v === undefined || typeof v === "string";
+const isOptBool = (v: unknown) => v === undefined || typeof v === "boolean";
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+const isSafeHttp = (raw: unknown): raw is string => {
+  if (!isHttp(raw)) return false;
+  const u = new URL(raw);
+  return !u.username && !u.password && (u.protocol === "https:" || isLoopback(u.hostname));
+};
+const isMove = (v: unknown): v is NonNullable<Pending["move"]> =>
+  isRecord(v) && typeof v.from === "string" && typeof v.folder === "string";
+const isMarks = (v: unknown): v is NonNullable<Pending["marks"]> =>
+  isRecord(v) && isStringArray(v.listed) && (v.whose === "mine" || v.whose === "theirs") && (v.mine === null || isStringArray(v.mine));
+const isMake = (v: unknown): v is NonNullable<Pending["make"]> =>
+  isRecord(v) && typeof v.name === "string" && v.name.length > 0 && isOptStr(v.line) && isOptBool(v.share) && (v.move === undefined || isMove(v.move));
+const isAllow = (v: unknown): v is AllowAfter =>
+  isRecord(v)
+  && typeof v.subject === "string" && typeof v.scope === "string" && typeof v.html === "string"
+  && (v.mode === "sealed" || v.mode === "approved-code")
+  && (v.asked === undefined || (isRecord(v.asked) && isStringArray(v.asked.face) && isStringArray(v.asked.others)))
+  && (v.home === undefined || (isRecord(v.home) && typeof v.home.vault === "string" && typeof v.home.noteId === "string"))
+  && (v.source === undefined || (isRecord(v.source) && typeof v.source.code === "string" && typeof v.source.src === "string" && v.source.from === "card"));
+const WHYS = new Set<string>(["signin", "open", "allow", "write", "narrow", "manage"]);
 const isExpired = (p: Pending, now = Date.now()) => !Number.isFinite(p.startedAt) || now - p.startedAt > PENDING_TTL_MS || p.startedAt > now + FUTURE_SKEW_MS;
 
 function pendingKeys(store: Storage): string[] {
@@ -180,34 +201,70 @@ function clearShellLegacyPending() {
   } catch { /* storage off */ }
 }
 
+/** Validate a persisted pending OAuth record against one schema. Anything invalid or inconsistent is discarded. */
+function isPending(v: unknown, expectedState?: string): v is Pending {
+  if (!isRecord(v)) return false;
+  if (!isValidState(v.state) || (expectedState !== undefined && v.state !== expectedState)) return false;
+  if (typeof v.codeVerifier !== "string" || !v.codeVerifier) return false;
+  if (typeof v.startedAt !== "number" || !Number.isFinite(v.startedAt) || v.startedAt < 0) return false;
+  if (v.step !== "list" && v.step !== "open" && v.step !== "manage") return false;
+  if ((v.step === "open" || v.step === "manage") && (typeof v.vault !== "string" || !v.vault)) return false;
+  if (!isOptStr(v.vault)) return false;
+  if (typeof v.why !== "string" || !WHYS.has(v.why)) return false;
+  if (v.how !== "key" && v.how !== "page") return false;
+  if (typeof v.clientId !== "string" || !v.clientId) return false;
+  if (!isHttp(v.redirectUri)) return false;
+  const issuer = exactOrigin(v.issuer);
+  if (!issuer || !onOrigin(v.tokenEndpoint, issuer)) return false;
+  if (v.revocationEndpoint !== undefined && !onOrigin(v.revocationEndpoint, issuer)) return false;
+  const p = v.parachute;
+  if (!isRecord(p)) return false;
+  if (exactOrigin(p.issuer) !== issuer || exactOrigin(p.hub) !== issuer) return false;
+  if (!isSafeHttp(p.accountMcp)) return false;
+  if (typeof p.vaultTemplate !== "string" || !p.vaultTemplate.includes("{name}") || !isSafeHttp(p.vaultTemplate.replace("{name}", "x"))) return false;
+  if (p.publicOrigin !== undefined && exactOrigin(p.publicOrigin) === null) return false;
+  if (p.door !== undefined && p.door !== "cloud" && p.door !== "personal") return false;
+  if (p.undescribed !== undefined && p.undescribed !== true) return false;
+  if (p.unanswered !== undefined && p.unanswered !== true) return false;
+  if (!isOptStr(p.appClientId) || (p.mcp !== undefined && !isSafeHttp(p.mcp))) return false;
+  if (!isOptBool(p.accountMcpListed) || !isOptBool(p.accountMcpBrief)) return false;
+  if (!isOptStr(v.back) || !isOptStr(v.applet) || !isOptStr(v.say)) return false;
+  if (v.level !== undefined && v.level !== "read" && v.level !== "write") return false;
+  if (v.whose !== undefined && v.whose !== "mine" && v.whose !== "theirs") return false;
+  if (!isOptBool(v.home)) return false;
+  if (v.marks !== undefined && !isMarks(v.marks)) return false;
+  if (v.make !== undefined && !isMake(v.make)) return false;
+  if (v.move !== undefined && !isMove(v.move)) return false;
+  if (v.allow !== undefined && !isAllow(v.allow)) return false;
+  if (v.iss !== undefined && v.iss !== true) return false;
+  if (v.reserved !== undefined && v.reserved !== true) return false;
+  return true;
+}
+
 function parsePending(raw: string | null, expectedState?: string): Pending | null {
   if (!raw) return null;
   try {
     const v: unknown = JSON.parse(raw);
-    if (!isRecord(v)) return null;
-    if (!isValidState(v.state) || (expectedState !== undefined && v.state !== expectedState)) return null;
-    if (typeof v.codeVerifier !== "string" || !v.codeVerifier) return null;
-    if (typeof v.startedAt !== "number" || !Number.isFinite(v.startedAt) || v.startedAt < 0) return null;
-    if (v.step !== "list" && v.step !== "open" && v.step !== "manage") return null;
-    if ((v.step === "open" || v.step === "manage") && (typeof v.vault !== "string" || !v.vault)) return null;
-    if (typeof v.why !== "string" || !v.why) return null;
-    if (v.how !== "key" && v.how !== "page") return null;
-    if (typeof v.issuer !== "string" || !v.issuer) return null;
-    if (typeof v.tokenEndpoint !== "string" || !v.tokenEndpoint) return null;
-    if (typeof v.clientId !== "string" || !v.clientId) return null;
-    if (typeof v.redirectUri !== "string" || !v.redirectUri) return null;
-    const p = v.parachute;
-    if (!isRecord(p) || typeof p.hub !== "string" || !p.hub || typeof p.issuer !== "string" || !p.issuer
-      || typeof p.accountMcp !== "string" || !p.accountMcp || typeof p.vaultTemplate !== "string" || !p.vaultTemplate) return null;
-    if (!isOptStr(v.back) || !isOptStr(v.revocationEndpoint) || !isOptStr(v.applet) || !isOptStr(v.say)) return null;
-    if (v.level !== undefined && v.level !== "read" && v.level !== "write") return null;
-    if (v.whose !== undefined && v.whose !== "mine" && v.whose !== "theirs") return null;
-    if (v.iss !== undefined && v.iss !== true) return null;
-    if (v.reserved !== undefined && v.reserved !== true) return null;
-    return v as Pending;
+    return isPending(v, expectedState) ? v : null;
   } catch {
     return null;
   }
+}
+
+function clearPendingForIssuer(issuer: string) {
+  const target = exactOrigin(issuer);
+  const store = pendingStore();
+  if (!store || !target) return;
+  try {
+    for (const k of pendingKeys(store)) {
+      if (k === PENDING_LEGACY_KEY) {
+        store.removeItem(k);
+        continue;
+      }
+      const p = parsePending(store.getItem(k), k.slice(PENDING_PREFIX.length));
+      if (!p || exactOrigin(p.issuer) === target) store.removeItem(k);
+    }
+  } catch { /* storage off */ }
 }
 
 function sweepPending(now = Date.now()) {
@@ -493,9 +550,13 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   if (!token.access_token) throw new Error("Your Parachute's answer didn't finish the sign-in.");
   // a token refused below is ended at the hub first: nothing on this device holds it
   const endIt = () => revoke({ issuer: pending.issuer, clientId: pending.clientId, refreshToken: token.refresh_token, revocationEndpoint: pending.revocationEndpoint });
+  const finish = (out: SignedIn): SignedIn => {
+    clearPendingForIssuer(out.pending.issuer);
+    return out;
+  };
   if (pending.step === "list") {
     if (!canList(token.scope)) { await endIt(); throw new Error("Your Parachute didn't let this app see which vaults are yours. Nothing was added."); }
-    return { pending, token, vault: null, level: null };
+    return finish({ pending, token, vault: null, level: null });
   }
   if (pending.step === "manage") {
     // one vault's admin and nothing else of the hub: anything more (or less) is ended at once, never held
@@ -511,7 +572,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
           ? `Your Parachute didn't give admin of ${vault}, so nothing was added to your home. Try Add to home again, and tick admin on your Parachute's page.`
           : `Your Parachute didn't let this app manage who reaches ${vault}. Nothing changed.`);
     }
-    return { pending, token, vault, level: null };
+    return finish({ pending, token, vault, level: null });
   }
   // what the token holds of the vault asked for: the hub's word (its scope); a token for something else (account-wide,
   // or another vault) is refused, not stored
@@ -524,7 +585,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   if (extra.length) { await endIt(); throw new Error("Your Parachute gave more access than this app asked for. Nothing was added: sign in again and leave the extra access unticked."); }
   const aud = audienceVault(token.access_token) ?? token.vault ?? vault;
   if (aud !== vault) { await endIt(); throw new Error("Your Parachute answered for a vault it wasn't asked for. Nothing was added."); }
-  return { pending, token, vault, level };
+  return finish({ pending, token, vault, level });
 }
 
 /** The manage step Make it mine asks for (shell/makeMine.ts): the shell's own, never an applet's. */

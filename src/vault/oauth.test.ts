@@ -58,11 +58,13 @@ describe("completeSignIn", () => {
       delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     }
   });
-  it("in a browser, keeps pending PKCE verifier and state per state in localStorage so concurrent tabs and emailed links succeed, and sweeps expired or corrupt records", async () => {
-    const reg: string[] = [];
-    const authUrl1 = new URL(await beginSignIn(begin({ vault: "recipes", level: "read" }), discovery(META, reg)));
+  it("in a browser, keeps pending PKCE verifier and state per state in localStorage so concurrent flows for different hubs succeed, and sweeps expired or corrupt records", async () => {
+    const regA: string[] = [];
+    const regB: string[] = [];
+    const metaB = { ...META, issuer: "https://other.example", authorization_endpoint: "https://other.example/oauth/authorize", token_endpoint: "https://other.example/oauth/token", registration_endpoint: "https://other.example/oauth/register" };
+    const authUrl1 = new URL(await beginSignIn(begin({ vault: "recipes", level: "read" }), discovery(META, regA)));
     const state1 = authUrl1.searchParams.get("state")!;
-    const authUrl2 = new URL(await beginSignIn(begin({ vault: "notes", level: "read" }), discovery(META, reg)));
+    const authUrl2 = new URL(await beginSignIn(begin({ vault: "notes", level: "read" }, "https://other.example"), discovery(metaB, regB)));
     const state2 = authUrl2.searchParams.get("state")!;
     expect(state1).not.toBe(state2);
     expect(localStorage.getItem(pendingKey(state1))).not.toBeNull();
@@ -75,7 +77,7 @@ describe("completeSignIn", () => {
     expect(localStorage.getItem(pendingKey(state1))).not.toBeNull();
     expect(localStorage.getItem(pendingKey(state2))).not.toBeNull();
 
-    // Simulate mail client opening state1 in a fresh tab with an empty sessionStorage; state2 stays live.
+    // Simulate mail client opening state1 in a fresh tab with an empty sessionStorage; other.example stays live.
     sessionStorage.clear();
     const done1 = await completeSignIn("code1", state1, hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
     expect(done1.vault).toBe("recipes");
@@ -92,19 +94,75 @@ describe("completeSignIn", () => {
     await expect(completeSignIn("code", "expired-1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }))).rejects.toThrow(/expired/);
     expect(pendingKeys(localStorage)).toEqual([]);
 
-    // Invalid records (non-numeric startedAt, future startedAt, missing parachute) are rejected and cleared.
+    // Invalid records (schema mismatches, mismatched issuers, off-origin endpoints, bad marks) are rejected and cleared before any fetch.
+    let called = 0;
+    const counting = (async () => { called++; return new Response(JSON.stringify({ access_token: jwt("vault.recipes"), scope: "vault:recipes:read" })); }) as unknown as typeof fetch;
     for (const bad of [
       { ...pending({ state: "bad-str" }), startedAt: "not-a-number" },
       { ...pending({ state: "bad-nan" }), startedAt: null },
       { ...pending({ state: "bad-future" }), startedAt: Date.now() + 10 * 60_000 },
       { ...pending({ state: "bad-no-p" }), parachute: undefined },
       { ...pending({ state: "bad-no-v" }), vault: undefined },
+      { ...pending({ state: "bad-p-issuer" }), parachute: { ...P, issuer: "https://evil.example" } },
+      { ...pending({ state: "bad-p-hub" }), parachute: { ...P, hub: "https://evil.example" } },
+      { ...pending({ state: "bad-issuer-path" }), issuer: "https://hub.example/sub", parachute: { ...P, issuer: "https://hub.example/sub", hub: "https://hub.example/sub" } },
+      { ...pending({ state: "bad-token-origin" }), tokenEndpoint: "https://evil.example/oauth/token" },
+      { ...pending({ state: "bad-token-http" }), tokenEndpoint: "http://hub.example/oauth/token" },
+      { ...pending({ state: "bad-revoke-origin" }), revocationEndpoint: "https://evil.example/oauth/revoke" },
+      { ...pending({ state: "bad-marks-empty" }), marks: {} },
+      { ...pending({ state: "bad-marks-listed" }), marks: { listed: [1], whose: "mine", mine: null } },
+      { ...pending({ state: "bad-marks-whose" }), marks: { listed: ["recipes"], whose: "other", mine: null } },
+      { ...pending({ state: "bad-marks-mine" }), marks: { listed: ["recipes"], whose: "mine", mine: "recipes" } },
+      { ...pending({ state: "bad-why" }), why: "bogus" },
+      { ...pending({ state: "bad-home" }), home: "yes" },
+      { ...pending({ state: "bad-make" }), make: { name: "" } },
+      { ...pending({ state: "bad-move" }), move: { from: "a" } },
+      { ...pending({ state: "bad-allow" }), allow: { subject: "s", scope: "x", html: "", mode: "bad" } },
+      { ...pending({ state: "bad-mcp" }), parachute: { ...P, accountMcp: "javascript:alert(1)" } },
+      { ...pending({ state: "bad-template" }), parachute: { ...P, vaultTemplate: "https://hub.example/no-placeholder" } },
+      { ...pending({ state: "bad-redirect" }), redirectUri: "javascript:alert(1)" },
     ]) {
       const s = bad.state;
       localStorage.setItem(pendingKey(s), JSON.stringify(bad));
-      await expect(completeSignIn("code", s, hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" })), s).rejects.toThrow(/expired or was already used/);
+      await expect(completeSignIn("code", s, counting), s).rejects.toThrow(/expired or was already used/);
       expect(localStorage.getItem(pendingKey(s)), s).toBeNull();
     }
+    expect(called).toBe(0);
+
+    // Valid marks pass schema validation.
+    for (const marks of [
+      { listed: ["recipes"], whose: "mine" as const, mine: null },
+      { listed: ["recipes"], whose: "mine" as const, mine: ["recipes"] },
+    ]) {
+      putPending(pending({ state: "good-marks", marks }));
+      const done = await completeSignIn("code", "good-marks", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
+      expect(done.pending.marks).toEqual(marks);
+    }
+  });
+  it("a successful sign-in clears every pending record for the same issuer so abandoned first steps don't drop a working registration", async () => {
+    const other = { hub: "https://other.example", issuer: "https://other.example", accountMcp: "https://other.example/account/mcp", vaultTemplate: "https://other.example/vault/{name}" };
+    const reg: string[] = [];
+    // Abandoned first-step flow A, live open flow C for same issuer, and flow D for another issuer.
+    putPending(pending({ state: "abandoned-list", step: "list", vault: undefined, level: undefined, clientId: "client-dead" }));
+    putPending(pending({ state: "other-open-same-hub", vault: "notes", clientId: "client-1" }));
+    putPending(pending({ state: "other-hub", parachute: other, issuer: "https://other.example", tokenEndpoint: "https://other.example/oauth/token", clientId: "client-x" }));
+
+    // Fresh sign-in B registers client-1 and completes successfully.
+    const authB = new URL(await beginSignIn(begin({ vault: "recipes", level: "read", fresh: true }), discovery(META, reg)));
+    const stateB = authB.searchParams.get("state")!;
+    expect(authB.searchParams.get("client_id")).toBe("client-1");
+    await completeSignIn("code-b", stateB, hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
+
+    // Every pending record for https://hub.example is gone; https://other.example remains.
+    expect(localStorage.getItem(pendingKey("abandoned-list"))).toBeNull();
+    expect(localStorage.getItem(pendingKey("other-open-same-hub"))).toBeNull();
+    expect(localStorage.getItem(pendingKey(stateB))).toBeNull();
+    expect(localStorage.getItem(pendingKey("other-hub"))).not.toBeNull();
+
+    // Next fresh sign-in to https://hub.example keeps client-1 instead of discarding it.
+    const authC = new URL(await beginSignIn(begin({ step: "list", fresh: true }), discovery(META, reg)));
+    expect(authC.searchParams.get("client_id")).toBe("client-1");
+    expect(reg).toHaveLength(1);
   });
   it("disables redirects on token exchange, refresh, and revoke, and re-checks tokenEndpoint origin", async () => {
     const seen: { url: string; redirect?: RequestRedirect }[] = [];
@@ -122,7 +180,8 @@ describe("completeSignIn", () => {
     await expect(refresh("https://evil.example/oauth/token", "c1", "r1", spy, "https://hub.example")).rejects.toThrow(/own site/);
     await expect(refresh("http://hub.example/oauth/token", "c1", "r1", spy)).rejects.toThrow(/own site/);
     putPending(pending({ tokenEndpoint: "https://evil.example/oauth/token" }));
-    await expect(completeSignIn("code", "s1", spy)).rejects.toThrow(/own site/);
+    await expect(completeSignIn("code", "s1", spy)).rejects.toThrow(/expired or was already used/);
+    expect(localStorage.getItem(pendingKey("s1"))).toBeNull();
     expect(seen).toEqual([]);
   });
   it("where the hub says who sent each return (RFC 9207), a code that comes back without that hub's issuer is refused before it goes anywhere", async () => {
