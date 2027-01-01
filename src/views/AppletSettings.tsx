@@ -239,7 +239,8 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
         {run.running || (mode === "closed" && selfTestChecking(run)) ? "Checking that applets are sealed on this device…"
           : mode === "sealed" ? "Applets run sealed here."
           : mode === "approved-code" ? "Applets run approved code only here: one runs only while its code is the code you allowed."
-          : run.last ? `Applets are off on this device: the self-test failed${run.timedOut ? " (it didn't finish)" : ""}. Every note opens in the vault view.`
+          : run.last && run.saveFailed && run.last.mode !== "failed" ? `Applets are off on this device: the self-test passed${run.last.mode === "approved-code" ? " (approved code only)" : ""}, but its result could not be saved. Every note opens in the vault view.`
+          : run.last?.mode === "failed" ? `Applets are off on this device: the self-test failed${run.timedOut ? " (it didn't finish)" : ""}. Every note opens in the vault view.`
           : cantRun ? "Applets are off on this device: the self-test couldn't run (the app couldn't read its version or webview)."
           : "Applets are off until the self-test has run on this device."}
       </p>

@@ -313,8 +313,154 @@ describe("the self-test, from a start", () => {
     expect(logged).not.toContain("leaving applets on");
     const { default: AppletSettings } = await import("../../views/AppletSettings");
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("Applets are off on this device: the self-test passed, but its result could not be saved. Every note opens in the vault view.")).toBeTruthy();
     expect(screen.getByText("The separate applet frame failed its self-test.")).toBeTruthy();
     expect(screen.queryByText(/stay on/i)).toBeNull();
+  }, 15_000);
+
+  it("lets another window revoke or downgrade even after both setItem and removeItem failed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    answerOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    proxyOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    const { run } = await start();
+    const { SELFTEST_KEY, storeSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    const s = runState(run);
+    expect(storeSelfTest({ platform: run.PLATFORM, passedAt: new Date().toISOString(), appVersion: s.version!, userAgent: navigator.userAgent, mode: "sealed", runtime: s.runtime! })).toBe(true);
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const origRemoveItem = localStorage.removeItem.bind(localStorage);
+    const setSpy = vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      origSetItem(k, v);
+    });
+    const removeSpy = vi.spyOn(localStorage, "removeItem").mockImplementation((k: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("SecurityError", "SecurityError");
+      origRemoveItem(k);
+    });
+    const gateView = render(<GateProbe useGate={run.useGate} />);
+    await pass();
+    await passProxy();
+    // Narrowed from stored sealed to approved-code while storage could not be updated.
+    expect(run.gateNow()).toBe("approved-code");
+    expect(gateView.getByTestId("gate").textContent).toBe("approved-code");
+    // Storage recovers and another window revokes the pass: this window must close immediately.
+    setSpy.mockRestore();
+    removeSpy.mockRestore();
+    act(() => {
+      origRemoveItem(SELFTEST_KEY);
+      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: null }));
+    });
+    expect(run.gateNow()).toBe("closed");
+    expect(gateView.getByTestId("gate").textContent).toBe("closed");
+  }, 15_000);
+
+  it("stays closed when storage is inaccessible and the user agent is empty", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("");
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const { run } = await start();
+    const { SELFTEST_KEY } = await import("./gate");
+    const origGetItem = localStorage.getItem.bind(localStorage);
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const origRemoveItem = localStorage.removeItem.bind(localStorage);
+    vi.spyOn(localStorage, "getItem").mockImplementation((k: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("SecurityError", "SecurityError");
+      return origGetItem(k);
+    });
+    vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("SecurityError", "SecurityError");
+      origSetItem(k, v);
+    });
+    vi.spyOn(localStorage, "removeItem").mockImplementation((k: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("SecurityError", "SecurityError");
+      origRemoveItem(k);
+    });
+    const gateView = render(<GateProbe useGate={run.useGate} />);
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    await passProxy();
+    expect(runState(run).last?.mode).toBe("sealed");
+    expect(run.gateNow()).toBe("closed");
+    expect(gateView.getByTestId("gate").textContent).toBe("closed");
+    const logged = warn.mock.calls.flat().join(" ");
+    expect(logged).toContain("applets are off");
+    expect(logged).toContain("could not be saved");
+    expect(logged).not.toContain("leaving applets on");
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("Applets are off on this device: the self-test passed, but its result could not be saved. Every note opens in the vault view.")).toBeTruthy();
+    expect(screen.getByText("The separate applet frame failed its self-test.")).toBeTruthy();
+    expect(screen.queryByText(/stay on/i)).toBeNull();
+  }, 15_000);
+
+  it("stays closed on a passing rerun when a prior failure could not clear storage and storage still fails", async () => {
+    const { run } = await start();
+    const { SELFTEST_KEY, storeSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    const s = runState(run);
+    expect(storeSelfTest({ platform: run.PLATFORM, passedAt: new Date().toISOString(), appVersion: s.version!, userAgent: navigator.userAgent, mode: "sealed", runtime: s.runtime! })).toBe(true);
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const origRemoveItem = localStorage.removeItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      origSetItem(k, v);
+    });
+    vi.spyOn(localStorage, "removeItem").mockImplementation((k: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("SecurityError", "SecurityError");
+      origRemoveItem(k);
+    });
+    answerOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const gateView = render(<GateProbe useGate={run.useGate} />);
+    await pass();
+    expect(run.gateNow()).toBe("closed");
+    expect(gateView.getByTestId("gate").textContent).toBe("closed");
+    // Next run passes, but neither setItem nor removeItem works: must not re-open using the stale stored pass.
+    answerOverride = null;
+    act(() => run.runSelfTest());
+    await pass();
+    expect(runState(run).last?.mode).toBe("sealed");
+    expect(run.gateNow()).toBe("closed");
+    expect(gateView.getByTestId("gate").textContent).toBe("closed");
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("Applets are off on this device: the self-test passed, but its result could not be saved. Every note opens in the vault view.")).toBeTruthy();
+  }, 15_000);
+
+  it("stays closed on a passing run when nothing is stored and both setItem and removeItem fail", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const { run } = await start();
+    const { SELFTEST_KEY } = await import("./gate");
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const origRemoveItem = localStorage.removeItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("SecurityError", "SecurityError");
+      origSetItem(k, v);
+    });
+    vi.spyOn(localStorage, "removeItem").mockImplementation((k: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("SecurityError", "SecurityError");
+      origRemoveItem(k);
+    });
+    const gateView = render(<GateProbe useGate={run.useGate} />);
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    await passProxy();
+    expect(runState(run).last?.mode).toBe("sealed");
+    expect(run.gateNow()).toBe("closed");
+    expect(gateView.getByTestId("gate").textContent).toBe("closed");
+    const logged = warn.mock.calls.flat().join(" ");
+    expect(logged).toContain("applets are off");
+    expect(logged).toContain("could not be saved");
+    expect(logged).not.toContain("leaving applets on");
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("Applets are off on this device: the self-test passed, but its result could not be saved. Every note opens in the vault view.")).toBeTruthy();
   }, 15_000);
 
   it("clears the old pass and fails closed when storeSelfTest fails over an existing valid pass", async () => {

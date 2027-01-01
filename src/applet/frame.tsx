@@ -1,6 +1,6 @@
 // The sealed frame (copied from the Uni app's src/interface/frame.tsx). The app's faces go in with the look, as data:
 // URLs (theme/fonts.ts: the frame's content policy allows fonts only so), and the theme event names the same stacks.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import vaultClientSource from "virtual:vault-client-kit";
 import { modulePage, type CodeKind } from "./code";
 import { kitFor } from "./kits/kitFor";
@@ -69,8 +69,6 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const lastSent = useRef<string | null>(null);
   const [answered, setAnswered] = useState(false);
   const sends = useRef(0);
-  const srcDocRef = useRef(opts.srcDoc);
-  srcDocRef.current = opts.srcDoc;
   const readyRef = useRef(opts.ready);
   readyRef.current = opts.ready;
   const onViolationRef = useRef(opts.onViolation);
@@ -87,16 +85,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const tokensRef = useRef(opts.tokens ?? tokensNow);
   tokensRef.current = opts.tokens ?? tokensNow;
   // The frame gets its document only once the session is listening: a document that posts while parsing
-  // (WebKit loads srcdoc synchronously on mount) would otherwise talk to nobody. `armedRef` tracks the committed
-  // `armed` value in useLayoutEffect (not during render, so a yielded or suspended setArmed render cannot expose an
-  // uncommitted armed value while the iframe still holds about:blank); `sessionDocRef` tracks the active session
-  // effect for the proxy.
+  // (WebKit loads srcdoc synchronously on mount) would otherwise talk to nobody. `sessionDocRef` tracks the active
+  // session effect so the proxy does not send before its message listener is attached; `onLoad` reads the committed
+  // DOM attributes directly instead of render- or effect-written refs.
   const [armed, setArmed] = useState<string | null>(null);
-  const armedRef = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    armedRef.current = armed;
-    return () => { armedRef.current = null; };
-  }, [armed]);
   const sessionDocRef = useRef<string | null>(null);
   const resetProxy = useCallback(() => {
     proxyUp.current = false;
@@ -112,11 +104,11 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   // the Look's own faces the document was made with, and those sent to it since beyond them ("" while they are the
   // document's): a fresh document holds only its own
   const bakedRef = useRef(opts.fonts);
-  bakedRef.current = opts.fonts;
+  useLayoutEffect(() => { bakedRef.current = opts.fonts; }, [opts.fonts]);
   const sentRef = useRef({ doc: "", sent: "" });
   /** The Look's own faces, as a `fonts` event when they changed (`fresh`: to a document that just loaded). */
-  const sendFonts = useCallback((s: Session | null, fresh: boolean) => {
-    const baked = bakedRef.current, doc = srcDocRef.current;
+  const sendFonts = useCallback((s: Session | null, fresh: boolean, doc: string) => {
+    const baked = bakedRef.current;
     if (!s || baked === undefined) return;
     if (sentRef.current.doc !== doc) sentRef.current = { doc, sent: "" };
     const f = sentRef.current, now = lookFontsNow(), need = now === baked ? "" : now;
@@ -135,11 +127,11 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     if (loaded.current === key) { if (!via) loadedAgain(id.current); return; }
     loaded.current = key;
     // the Look's own faces, if they changed since the document was made, before the look that names them
-    sendFonts(session.current, true);
+    sendFonts(session.current, true, srcDoc);
     session.current?.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() });
     // the sheet as it is now (it may have changed since the srcdoc was made)
     if (sheetRef.current) session.current?.sendEvent("sheet", sheetCssNow());
-  }, [sendFonts, via]);
+  }, [sendFonts, via, srcDoc]);
 
   useEffect(() => {
     setStopped(false);
@@ -151,7 +143,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     // The frame can finish loading before this effect runs (WebKit does): tell a late session it is ready. Through the
     // proxy: the document it was last sent has loaded, and it is still this one (only the session is new).
     sessionDocRef.current = srcDoc;
-    if (via ? loaded.current !== null && loaded.current === lastSent.current && sentDoc.current?.doc === srcDoc : loaded.current === srcDoc) { sendFonts(s, false); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
+    if (via ? loaded.current !== null && loaded.current === lastSent.current && sentDoc.current?.doc === srcDoc : loaded.current === srcDoc) { sendFonts(s, false, srcDoc); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
     // a frame-src violation: through the proxy, this frame's own (its proxy's page saw it); on the page, any frame's
     const violated = (own: boolean, blocked: string) => {
       onViolationRef.current?.(blocked);
@@ -172,7 +164,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         // its page refusing something of its own is not the document taken; a navigation refused is
         if (note.px !== "violation" || note.directive.startsWith("frame-src")) { markProxyAnswered(); setAnswered(true); }
         // the document this frame sent last, loaded (a load of one sent before is stale)
-        if (note.px === "load") { if (note.token !== null && note.token === lastSent.current && sessionDocRef.current === srcDocRef.current) docLoaded(note.token); return; }
+        if (note.px === "load") { if (note.token !== null && note.token === lastSent.current && sentDoc.current?.doc === srcDoc) docLoaded(note.token); return; }
         if (note.px === "violation") { if (note.directive.startsWith("frame-src")) violated(true, note.blockedURI); return; }
         data = note.data;
       } else {
@@ -197,7 +189,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     let sheetSent = sheetRef.current ? sheetCssNow() : "";
     const offTheme = subscribeTheme(() => {
       // the Look's own faces (another Look's, or its chunk just loaded), before the stacks that name them
-      sendFonts(s, false);
+      sendFonts(s, false, srcDoc);
       const t = tokensRef.current(), now = JSON.stringify(t);
       if (now !== sent) { sent = now; s.sendEvent("theme", t); }
       if (!sheetRef.current) return;
@@ -209,8 +201,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
 
   /** Through the proxy: the document as it is now, once its page has loaded and the session listens (sent at most once
    *  per iframe load and document; a fresh token each time a page loads again). */
-  const sendDoc = useCallback(() => {
-    const el = frame.current, doc = srcDocRef.current;
+  const sendDoc = useCallback((doc: string) => {
+    const el = frame.current;
     if (!via || !proxyUp.current || sessionDocRef.current !== doc) return;
     if (!el || el !== proxyEl.current) { resetProxy(); return; }
     const prev = sentDoc.current;
@@ -220,30 +212,28 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     sentDoc.current = { el, loadSeq: proxyLoadSeq.current, doc };
     loadInProxy(el, doc, token);
   }, [via, resetProxy]);
-  useEffect(() => { if (via && armed === srcDoc) sendDoc(); }, [via, armed, srcDoc, sendDoc]);
+  useEffect(() => { if (via && armed === srcDoc) sendDoc(srcDoc); }, [via, armed, srcDoc, sendDoc]);
 
-  const onLoad = useCallback(() => {
+  const onLoad = useCallback((e: SyntheticEvent<HTMLIFrameElement>) => {
+    const el = e.currentTarget;
     // through the proxy this is its page (the document's own loads come as messages)
     if (via) {
-      if (frame.current !== proxyEl.current) {
+      if (el.getAttribute("src") !== proxySrc(via)) return;
+      if (el !== proxyEl.current) {
         loaded.current = null;
         lastSent.current = null;
         sentDoc.current = null;
         setAnswered(false);
-        proxyEl.current = frame.current;
+        proxyEl.current = el;
       }
       proxyUp.current = true;
       proxyLoadSeq.current++;
-      sendDoc();
+      sendDoc(srcDoc);
       return;
     }
-    const doc = sessionDocRef.current;
-    // Require doc === srcDocRef.current (set during render) so an in-place srcDoc change removing the srcdoc attribute
-    // before passive effects flush cannot look like a load of the old doc; also allow a synchronous srcdoc load fired
-    // during React's commit mutation phase before useLayoutEffect runs.
-    if (!doc || doc !== srcDocRef.current || (armedRef.current !== doc && frame.current?.getAttribute("srcdoc") !== doc)) return;
-    docLoaded(doc);
-  }, [via, sendDoc, docLoaded]);
+    if (el.getAttribute("srcdoc") !== srcDoc) return;
+    docLoaded(srcDoc);
+  }, [via, srcDoc, sendDoc, docLoaded]);
   /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */
   const fromFrame = useCallback((e: MessageEvent): { data: unknown } | null => {
     if (via) { const note = fromProxy(e, frame.current); return note?.px === "msg" ? { data: note.data } : null; }

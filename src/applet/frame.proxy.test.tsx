@@ -2,7 +2,7 @@
 // Lifecycle tests for useSealedFrame({ via }) (Gemini review round 1: N2):
 // - StrictMode and a fast load event between render and passive effect must post only one { px: "load" } message.
 // - Re-arming after stopOnViolation unmounted the iframe must not post before the new iframe loads or keep stale answered.
-import { StrictMode, Suspense, useEffect, useLayoutEffect, useRef } from "react";
+import { StrictMode, Suspense, startTransition, useEffect, useLayoutEffect, useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { createRouter } from "./router";
@@ -271,5 +271,109 @@ describe("useSealedFrame srcdoc arming gap", () => {
     if (readyMsgs(seen).length === 0) act(() => { iframeEl!.dispatchEvent(new Event("load")); });
     expect(readyMsgs(seen)).toHaveLength(1);
     expect(loadedAgainSpy).not.toHaveBeenCalled();
+  });
+
+  it("accepts the committed srcdoc load when a replacement render is suspended/abandoned", async () => {
+    const seen: { uni?: number; event?: string }[] = [];
+    const loadedAgainSpy = vi.spyOn(violations, "loadedAgain");
+    let iframeEl: HTMLIFrameElement | null = null;
+    let release!: () => void;
+    let suspend = true;
+    let sawTwoRender = false;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    function Host({ srcDoc }: { srcDoc: string }) {
+      const { frame, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant });
+      const attach = (el: HTMLIFrameElement | null) => {
+        frame.current = el;
+        if (el && !iframeEl) {
+          iframeEl = el;
+          vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((msg: unknown) => {
+            seen.push(msg as { uni?: number; event?: string });
+          }) as typeof window.postMessage);
+        }
+      };
+      if (srcDoc === "<p>two</p>" && suspend) {
+        sawTwoRender = true;
+        throw gate;
+      }
+      return <iframe ref={attach} title="srcdoc-abandoned" srcDoc={liveDoc} onLoad={onLoad} />;
+    }
+
+    const view = render(<Suspense fallback={<p>waiting</p>}><Host srcDoc="<p>one</p>" /></Suspense>);
+    expect(iframeEl!.getAttribute("srcdoc")).toBe("<p>one</p>");
+    // Start a transition to "<p>two</p>" that suspends after calling useSealedFrame, leaving "<p>one</p>" committed.
+    await act(async () => {
+      startTransition(() => { view.rerender(<Suspense fallback={<p>waiting</p>}><Host srcDoc="<p>two</p>" /></Suspense>); });
+    });
+    expect(sawTwoRender).toBe(true);
+    expect(iframeEl!.getAttribute("srcdoc")).toBe("<p>one</p>");
+    // Committed document one finishes loading while replacement render two is suspended/abandoned.
+    seen.length = 0;
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    // Either this was doc one's first load (ready sent) or a second load on already-loaded doc one (loadedAgain called).
+    expect(readyMsgs(seen).length + loadedAgainSpy.mock.calls.length).toBe(1);
+    suspend = false;
+    await act(async () => { release(); await gate; });
+  });
+
+  it("ignores a proxy load event whose committed src does not match proxySrc(via)", () => {
+    function Host() {
+      const { frame, onLoad, src } = useSealedFrame({ srcDoc: "<p>one</p>", router, grant, via: PROXY });
+      return <iframe ref={frame} title="proxy-src-mismatch" src={src} onLoad={onLoad} />;
+    }
+    const view = render(<Host />);
+    const iframe = view.container.querySelector("iframe")!;
+    // Mutate committed src attribute to a non-matching value and spy on its current contentWindow (jsdom replaces contentWindow on src changes).
+    const realSrc = iframe.getAttribute("src")!;
+    iframe.setAttribute("src", "about:blank");
+    const blankPosts = recordPosts(iframe.contentWindow!);
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    expect(loadMsgs(blankPosts)).toHaveLength(0);
+    // Restore matching committed src and spy on its new contentWindow: document is sent once.
+    iframe.setAttribute("src", realSrc);
+    const realPosts = recordPosts(iframe.contentWindow!);
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    expect(loadMsgs(realPosts)).toHaveLength(1);
+  });
+
+  it("accepts a committed proxy px:load message when a replacement srcDoc render is suspended/abandoned", async () => {
+    const seen: { px?: string; token?: string; data?: { uni?: number; event?: string } }[] = [];
+    let iframeEl: HTMLIFrameElement | null = null;
+    let release!: () => void;
+    let suspend = true;
+    let sawTwoRender = false;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    function Host({ srcDoc }: { srcDoc: string }) {
+      const { frame, onLoad, src } = useSealedFrame({ srcDoc, router, grant, via: PROXY });
+      const attach = (el: HTMLIFrameElement | null) => {
+        frame.current = el;
+        if (el && !iframeEl) {
+          iframeEl = el;
+          vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((msg: unknown) => {
+            seen.push(msg as { px?: string; token?: string; data?: { uni?: number; event?: string } });
+          }) as typeof window.postMessage);
+        }
+      };
+      if (srcDoc === "<p>two</p>" && suspend) {
+        sawTwoRender = true;
+        throw gate;
+      }
+      return <iframe ref={attach} title="proxy-abandoned" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(<Suspense fallback={<p>waiting</p>}><Host srcDoc="<p>one</p>" /></Suspense>);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    const sent = loadMsgs(seen);
+    expect(sent).toHaveLength(1);
+    await act(async () => {
+      startTransition(() => { view.rerender(<Suspense fallback={<p>waiting</p>}><Host srcDoc="<p>two</p>" /></Suspense>); });
+    });
+    expect(sawTwoRender).toBe(true);
+    from(iframeEl!.contentWindow!, { px: "load", token: sent[0].token });
+    expect(seen.filter((m) => m.px === "msg" && m.data?.uni === 1 && m.data?.event === "ready")).toHaveLength(1);
+    suspend = false;
+    await act(async () => { release(); await gate; });
   });
 });
