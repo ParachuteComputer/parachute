@@ -56,17 +56,19 @@ describe("the website's parachute", () => {
     }
   });
 
-  it("opens only http(s) links from app.openLink and validates PendingApprovalError approveUrl against the hub", async () => {
+  it("opens only http(s) and mailto links from app.openLink and validates PendingApprovalError approveUrl against the hub", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     onTestFinished(() => open.mockRestore());
     expect(await app.openLink("https://example.org/docs")).toBe(true);
     expect(await app.openLink("http://127.0.0.1:8080/a")).toBe(true);
+    expect(await app.openLink("mailto:hi@example.org")).toBe(true);
     expect(open).toHaveBeenNthCalledWith(1, "https://example.org/docs", "_blank", "noopener,noreferrer");
     expect(open).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8080/a", "_blank", "noopener,noreferrer");
-    for (const bad of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "file:///etc/passwd", "blob:https://example.org/1", "mailto:hi@example.org", "/relative", "https://example.org/\n"]) {
+    expect(open).toHaveBeenNthCalledWith(3, "mailto:hi@example.org", "_blank", "noopener,noreferrer");
+    for (const bad of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "file:///etc/passwd", "blob:https://example.org/1", "mailto:", "/relative", "https://example.org/\n"]) {
       expect(await app.openLink(bad), bad).toBe(false);
     }
-    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(3);
 
     expect(safeApproveUrl("https://hub.example/admin/approve/c1", "https://hub.example")).toBe("https://hub.example/admin/approve/c1");
     expect(safeApproveUrl("http://127.0.0.1:1940/admin/approve/c1", "http://127.0.0.1:1940")).toBe("http://127.0.0.1:1940/admin/approve/c1");
