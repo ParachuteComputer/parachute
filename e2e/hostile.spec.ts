@@ -49,7 +49,7 @@ const stored = (page: Page) => page.evaluate(() => ({ vaults: localStorage.getIt
 
 for (const through of ["srcdoc", "the sandbox proxy"] as const) test.describe(`through ${through}`, () => {
 const proxied = through !== "srcdoc";
-// (each opening through the proxy waits for the self-test there, about 9 s)
+// (each opening through the proxy waits for the self-test there, a second or two)
 if (proxied) test.describe.configure({ timeout: 90_000 });
 let door: CloudDoor | null = null;
 test.beforeAll(async () => { if (proxied) door = await startCloudDoor("dist-proxy"); });
