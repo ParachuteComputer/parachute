@@ -506,16 +506,21 @@ test("FrameHost and BarHost load through the proxy once it passes, enforce FRAME
   await barInner.locator("#bar-escape").click();
   await expect(barEl).toHaveCount(0, { timeout: 15_000 });
   await expect(page.locator("nav.home-bar")).not.toHaveClass(/home-bar-slotted/);
-  const afterBar = JSON.parse((await page.evaluate(() => localStorage.getItem("parachute.frames.v1")))!) as { barFailed?: { why?: string } };
-  expect(afterBar.barFailed?.why, JSON.stringify(afterBar)).toBe("it tried to leave its sealed frame");
+  // The failure is persisted after the bar unmounts; poll rather than read once.
+  await expect.poll(async () => {
+    const raw = await page.evaluate(() => localStorage.getItem("parachute.frames.v1"));
+    return raw ? (JSON.parse(raw) as { barFailed?: { why?: string } }).barFailed?.why : undefined;
+  }, { timeout: 5_000 }).toBe("it tried to leave its sealed frame");
 
   // FrameHost escape triggers a proxy frame-src violation, persists the failure, and falls back to the built-in frame (also proxied).
   await frameInner.locator("#frame-escape").click();
   await expect(page.locator('iframe.app-frame[data-frame="built-in"]')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('iframe.app-frame[data-frame="built-in"]')).toHaveAttribute("src", src);
   expect(await page.locator('iframe.app-frame[data-frame="built-in"]').evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
-  const afterFrame = JSON.parse((await page.evaluate(() => localStorage.getItem("parachute.frames.v1")))!) as { failed?: { why?: string } };
-  expect(afterFrame.failed?.why, JSON.stringify(afterFrame)).toBe("it tried to leave its sealed frame");
+  await expect.poll(async () => {
+    const raw = await page.evaluate(() => localStorage.getItem("parachute.frames.v1"));
+    return raw ? (JSON.parse(raw) as { failed?: { why?: string } }).failed?.why : undefined;
+  }, { timeout: 5_000 }).toBe("it tried to leave its sealed frame");
   // Vault frame, Bar, and replacement built-in frame each loaded sandbox.html once.
   expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore + 3);
 });
