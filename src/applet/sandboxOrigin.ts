@@ -18,9 +18,10 @@ export function parseSandboxOrigin(raw: unknown): string | null {
   try { return new URL(raw).origin === raw ? raw : null; } catch { return null; }
 }
 
-/** The port to serve the proxy on here, when its origin is on this machine; null when another host serves it. */
+/** The port to serve the proxy on here, when its origin is on this machine; null when another host serves it, or it is no
+ *  origin the proxy can be at. */
 export function loopbackPort(origin: string | null): number | null {
-  const m = origin === null ? null : LOOPBACK.exec(origin);
+  const m = LOOPBACK.exec(parseSandboxOrigin(origin) ?? "");
   return m ? Number(m[1]) : null;
 }
 

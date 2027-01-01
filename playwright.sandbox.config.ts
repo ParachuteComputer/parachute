@@ -6,15 +6,11 @@
 // built and previewed, and on the dev server, each serving its own proxy (vite.config.ts).
 //   npx playwright test -c playwright.sandbox.config.ts
 import { defineConfig, devices } from "@playwright/test";
-import { webPorts } from "./e2e/sandboxPort";
+import { testPort, webPorts } from "./e2e/sandboxPort";
 
 // SANDBOX_E2E_PORT: another port (the four after it are used too), so this run, the bench and the app's own e2e can share a machine
-const rawPort = process.env.SANDBOX_E2E_PORT ?? "4185";
-if (!/^[1-9]\d{0,4}$/.test(rawPort) || Number(rawPort) > 65531) {
-  throw new Error(`Invalid SANDBOX_E2E_PORT (expected 1-65531): ${JSON.stringify(rawPort)}`);
-}
-const PORT = rawPort;
-const WEB = webPorts(Number(PORT));
+const PORT = testPort("SANDBOX_E2E_PORT", process.env.SANDBOX_E2E_PORT ?? "4185", 4);
+const WEB = webPorts(PORT);
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 
 export default defineConfig({

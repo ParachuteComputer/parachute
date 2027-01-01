@@ -545,7 +545,17 @@ test("when the proxy self-test fails, FrameHost and BarHost fall back to srcdoc"
 });
 
 // The web build's own way to a proxy (docs/HOSTING.md): told of its origin when it is built, with no seam and no shell. The
-// dev and preview servers serve the proxy themselves. Not told of one: srcdoc, and a policy that frames nothing else.
+// dev and preview servers serve the proxy themselves. Its page may frame that origin, so no frame of it is ever srcdoc: off
+// until the self-test passes there. Not told of one: srcdoc, and a policy that frames nothing else.
+/** Keep note of every srcdoc the app's page gives a frame, from its first moment. */
+const watchSrcdoc = (page: Page) => page.addInitScript(() => {
+  if (window.top !== window) return;
+  const w = window as unknown as { __srcdocs: string[] };
+  w.__srcdocs = [];
+  const note = (n: Node) => { if (n instanceof Element) for (const f of [n, ...n.querySelectorAll("iframe")]) if (f.hasAttribute("srcdoc")) w.__srcdocs.push(f.getAttribute("title") ?? ""); };
+  new MutationObserver((ms) => ms.forEach((m) => { note(m.target); m.addedNodes.forEach(note); })).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["srcdoc"] });
+});
+const srcdocs = (page: Page) => page.evaluate(() => (window as unknown as { __srcdocs: string[] }).__srcdocs);
 const webServers = { preview: "a built app", dev: "the dev server" } as const;
 for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told of a sandbox origin runs its applets through it, and stops one that leaves`, async ({ page, request }) => {
   const own = webPorts(Number(new URL(upstream()).port))[kind], app = `http://localhost:${own.app}`;
@@ -561,11 +571,17 @@ for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told o
   expect(proxyPage.headers()["content-security-policy"]).toContain(`frame-ancestors http://localhost:${own.app} http://127.0.0.1:${own.app}`);
   expect(await (await request.get(`${app}/sandbox.html`)).text()).not.toContain("Parachute Sandbox");
 
-  await firstStart(page, app, null);
+  await watchSrcdoc(page);
+  await firstStart(page, app, null, false, "/applets");
   await mountFakeHub(page);
+  // the app's own frame waits for the self-test, which runs there alone, and is drawn once it passes
+  await expect(page.getByText("Checking that applets are sealed on this device…")).toBeVisible();
+  await expect(page.locator("iframe.app-frame")).toHaveCount(0);
   const r = await run(page), src = `${own.sandbox}/sandbox.html?shell=${encodeURIComponent(app)}`;
-  expect(r.kept?.mode).toMatch(PASS);
-  expect(r.frames.filter((f) => f.src !== null)).toEqual([{ src, srcdoc: false }]);
+  expect(r.frames).toEqual([{ src, srcdoc: false }]);
+  // this window's alone: nothing kept that a srcdoc gate could open on
+  expect(r.kept).toBeNull();
+  await expect(page.locator("iframe.app-frame")).toHaveAttribute("src", src);
 
   await spaNavigate(page, appletPath("A-host"));
   await allowCard(page);
@@ -577,21 +593,36 @@ for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told o
   await spaNavigate(page, appletPath("A-escape"));
   await allowCard(page);
   await expect(page.getByText("This applet tried to leave its sealed frame and was stopped.")).toBeVisible({ timeout: 15_000 });
+  expect(await srcdocs(page)).toEqual([]);
 });
 
-test("a srcdoc applet that goes to the sandbox origin, which the page's policy allows, is stopped", async ({ page }) => {
+test("a built app told of a sandbox origin that doesn't answer draws no frame, srcdoc or other, says why, and carries on once it does", async ({ page }) => {
   const own = webPorts(Number(new URL(upstream()).port)).preview, app = `http://localhost:${own.app}`;
-  // the origin doesn't answer while the page tests itself: its frames are srcdoc from then on
   await page.route(`${own.sandbox}/**`, (r) => r.abort());
-  await firstStart(page, app, null);
+  const asked: string[] = [];
+  page.on("request", (r) => { if (r.url().startsWith(own.sandbox)) asked.push(r.url()); });
+  await watchSrcdoc(page);
+  await firstStart(page, app, null, false, "/applets");
+  // an applet that would take what it read to the sandbox origin, which the page's policy lets a frame go to
   await mountFakeHub(page, fakeNotes().map((n) => (n.id === "A-escape" ? { ...n, content: n.content.replace("https://escape.invalid/", `${own.sandbox}/sandbox.html?note=secret`) } : n)));
-  expect((await run(page)).kept?.mode).toMatch(PASS);
+  await expect(page.getByText("This is off on this device: the address it runs on didn't answer.")).toBeVisible({ timeout: 20_000 });
+  await spaNavigate(page, appletPath("A-escape"));
+  await expect(page.getByText("Applets are off on this device: the address they run on didn't answer.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await spaNavigate(page, "/parts");
+  await expect(page.locator("main.applet-screen").getByText("This is off on this device: the address it runs on didn't answer.")).toBeVisible({ timeout: 15_000 });
+  expect(await srcdocs(page)).toEqual([]);
+
+  // it answers again: Settings' check turns them on, and the same applet is stopped inside the proxy, its address never asked for
   await page.unroute(`${own.sandbox}/**`);
-  const gone = page.waitForRequest(`${own.sandbox}/sandbox.html?note=secret`);
+  await spaNavigate(page, "/settings/applets");
+  await page.getByRole("button", { name: "Check again that applets are sealed" }).click();
+  await expect(page.getByText(/^Applets run (sealed|approved code only) here/)).toBeVisible({ timeout: 60_000 });
   await spaNavigate(page, appletPath("A-escape"));
   await allowCard(page);
-  await gone;
   await expect(page.getByText("This applet tried to leave its sealed frame and was stopped.")).toBeVisible({ timeout: 15_000 });
+  expect(asked.filter((u) => u.includes("note="))).toEqual([]);
+  expect(await srcdocs(page)).toEqual([]);
 });
 
 test("a built app not told of a sandbox origin keeps srcdoc, and its policy frames nothing else", async ({ page, request }) => {

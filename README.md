@@ -117,7 +117,7 @@ Two layers. The **shell** (`src/shell/`, started from `src/main.tsx`) is small a
 and their tokens, the applets' grants and their card, the self-test, and the screens that use them (adding a vault, an applet's
 screen, Settings, a link from outside). The **frame** (`src/frame/`: the list of applets, a vault, a note, open-with and its
 sheet) is its own bundle (the `virtual:frame-kit` Vite plugin) that the shell runs in a sealed frame (on Tauri,
-and on a web build told of a sandbox origin, loaded through the sandbox proxy in `sandbox/` once its self-test passes;
+and on a web build told of a sandbox origin, loaded through the sandbox proxy in `sandbox/` once its self-test passes, and on that web build never any other way;
 otherwise a srcdoc iframe) with
 `sandbox="allow-scripts"`, an opaque origin, no network and no storage of its own. It reaches the shell only through one
 typed message interface, `src/bridge/protocol.ts`, which reads vaults (never a token), lists applets with their status,

@@ -1,14 +1,15 @@
 // The self-test runs by itself once there is a vault, when no stored result fits this platform, app version, webview
 // and runtime (a first launch, an update, a webview upgrade); not on the sign-in pages before one. It takes a few seconds in hidden frames. Settings shows the result and
 // "Check again that applets are sealed". A pass (or a failure of only the WebRTC checks) is stored with its mode; any other result clears it, so
-// applets are off and every note opens in the vault view.
+// applets are off and every note opens in the vault view. A web build told of a sandbox origin (`proxyOnly`) has no srcdoc
+// frame at all: there the one run is through the proxy, at every start, and its result counts for this window alone.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRouter } from "../router";
 import { createThemeModule } from "../modules/theme";
 import { capGate, clearSelfTest, currentUserAgent, GATE_RANK, gateMode, parseSelfTest, platformName, readSelfTestRaw, setProxyRunFacts, storeSelfTest, subscribeSelfTest, type GateMode } from "./gate";
 import { evaluateProbe, FRAME_CHECK_IDS, navProbeHtml, navVerdict, NAV_STAGES, PROBE_HTML, type ProbeResult } from "./probe";
 import ProbeFrame, { type ProbeOutcome } from "./ProbeFrame";
-import { sandboxOrigin, useSandboxOrigin } from "../sandboxTransport";
+import { proxyOnly, sandboxOrigin, useSandboxOrigin } from "../sandboxTransport";
 import { runtimeFacts } from "./runtime";
 import { deviceAgent } from "../../shell/agent";
 import { setProbing } from "../violations";
@@ -23,7 +24,7 @@ export const PLATFORM = platformName(deviceAgent());
 
 // pending: a run is asked for and hasn't started yet (it starts in the runner's next effect). Set in the same update as
 // the ask, so between the facts being known and the run starting there is no moment that reads as "closed, nothing coming".
-type RunState = { running: boolean; proxyRunning?: boolean; pending: boolean; last: ProbeResult | null; proxyLast?: ProbeResult | null; proxyBaseMode?: GateMode | null; gateCap?: GateMode | "closed" | null; proxyCap?: "failed" | null; saveFailed?: boolean; timedOut: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
+type RunState = { running: boolean; proxyRunning?: boolean; pending: boolean; last: ProbeResult | null; proxyLast?: ProbeResult | null; proxyBaseMode?: GateMode | null; gateCap?: GateMode | "closed" | null; proxyCap?: "failed" | null; saveFailed?: boolean; timedOut: boolean; /** `proxyOnly`: the sandbox origin didn't answer. */ unanswered?: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
 let state: RunState = { running: false, proxyRunning: false, pending: false, last: null, proxyLast: null, proxyBaseMode: null, gateCap: null, proxyCap: null, saveFailed: false, timedOut: false, requested: 0, version: null, runtime: null, known: false };
 const WEBRTC_CHECKS: readonly string[] = ["webrtc", "webrtcChild"];
 /** Copy only own properties for check IDs owned by the in-frame probe (never host-only navigation IDs). */
@@ -72,7 +73,8 @@ const syncProxyFacts = () => setProxyRunFacts({
   proxyCap: state.proxyCap ?? null,
   running: state.running,
   proxyRunning: !!state.proxyRunning,
-  proxyMode: state.proxyLast?.mode ?? null,
+  proxyMode: (proxyOnly() ? state.last : state.proxyLast)?.mode ?? null,
+  unanswered: !!state.unanswered,
 });
 const set = (patch: Partial<RunState>) => { state = { ...state, ...patch }; syncProxyFacts(); listeners.forEach((f) => f()); };
 /** How long after the last navigation probe a refusal of its address may still arrive (the run has moved on). */
@@ -89,11 +91,16 @@ export const useSelfTestRun = () => useSyncExternalStore(subscribe, () => state,
 /** The run as it stands now, outside React. */
 export const selfTestNow = (): Readonly<RunState> => state;
 
-/** The gate now, outside React: "closed" until the facts are known and a stored pass fits them (never wider than any session cap). */
-export function gateNow(): GateMode | "closed" {
-  if (!state.version || !state.runtime) return "closed";
-  return capGate(gateMode(PLATFORM, state.version, parseSelfTest(readSelfTestRaw()), currentUserAgent(), undefined, state.runtime), state.gateCap);
+/** The gate for a run's state and the stored pass: "closed" until the facts are known and a stored pass fits them (never
+ *  wider than any session cap). `proxyOnly`: this window's own result, nothing stored (a pass through the proxy must not
+ *  open a srcdoc gate, nor the other way round). */
+function gateOf(run: RunState, raw: string | null): GateMode | "closed" {
+  if (!run.version || !run.runtime) return "closed";
+  if (proxyOnly()) return run.last && run.last.mode !== "failed" ? run.last.mode : "closed";
+  return capGate(gateMode(PLATFORM, run.version, parseSelfTest(raw), currentUserAgent(), undefined, run.runtime), run.gateCap);
 }
+/** The gate now, outside React: "closed" until the facts are known and a stored pass fits them (never wider than any session cap). */
+export const gateNow = (): GateMode | "closed" => gateOf(state, readSelfTestRaw());
 /** Are the facts the gate is judged on known yet? */
 export const gateKnown = () => state.known;
 /** Is the self-test running now? */
@@ -107,8 +114,7 @@ export function subscribeGate(cb: () => void): () => void { const a = subscribe(
 export function useGate(): GateMode | "closed" {
   const raw = useSyncExternalStore(subscribeSelfTest, readSelfTestRaw, () => null);
   const run = useSelfTestRun();
-  if (!run.version || !run.runtime) return "closed";
-  return capGate(gateMode(PLATFORM, run.version, parseSelfTest(raw), currentUserAgent(), undefined, run.runtime), run.gateCap);
+  return gateOf(run, raw);
 }
 
 function warnProxyFailure(res: Pick<ProbeResult, "mode"> & { checks?: ProbeResult["checks"] }, proxyRes: ProbeResult | null) {
@@ -155,6 +161,8 @@ function ProxyLane({ runSeq, stage, onStage, onTimeout, onUnavailable }: { runSe
 /** Mounted once at the app's root: decides whether to run, and runs. Renders hidden frames only while running. */
 export function SelfTestRunner() {
   const run = useSelfTestRun();
+  const only = proxyOnly();
+  const origin = useSandboxOrigin();
   const [stage, setStage] = useState<number | null>(null);
   const [proxyStage, setProxyStage] = useState<number | null>(null);
   const [runSeq, setRunSeq] = useState(0);
@@ -179,6 +187,8 @@ export function SelfTestRunner() {
       // nothing stored fits this build and webview: run by itself, once there is a vault an applet could open in (T-476
       // demo snag 9: not on the sign-in pages, where its refused probes were all the console said). Known and asked for
       // in one update (T-590: a screen between the two read "off until its self-test passes" for a frame)
+      // `proxyOnly`: every window runs it, and at once: each frame waits for it, and Parts shows one before any vault
+      if (only) { set({ version, runtime, known: true, requested: state.requested + 1, pending: true }); return; }
       const due = !!(version && runtime && gateMode(PLATFORM, version, stored, currentUserAgent(), undefined, runtime) === "closed");
       if (due && listVaults().length) { set({ version, runtime, known: true, requested: state.requested + 1, pending: true }); return; }
       set({ version, runtime, known: true });
@@ -232,10 +242,10 @@ export function SelfTestRunner() {
     setRunSeq(id);
     set({ running: true, proxyRunning: false, pending: false, timedOut: false, proxyLast: null, proxyCap: null, proxyBaseMode: null, saveFailed: false });
     setStage(0);
-    setProxyStage(0);
-  }, [run.requested, run.version, run.runtime, run.known]);
+    if (!only) setProxyStage(0);
+  }, [run.requested, run.version, run.runtime, run.known, only]);
 
-  const finish = (id: number, r: Record<string, unknown> | null, timedOut = false) => {
+  const finish = (id: number, r: Record<string, unknown> | null, timedOut = false, unanswered = false) => {
     if (runId.current !== id || srcdocDone.current) return;
     srcdocDone.current = true;
     const res = evaluateProbe(r);
@@ -244,6 +254,12 @@ export function SelfTestRunner() {
     // a navigation probe's refusal may still be on its way: its address is the self-test's for a moment more
     if (probeTail) clearTimeout(probeTail);
     probeTail = setTimeout(() => { probeTail = null; if (!state.running) setProbing(false); }, PROBE_TAIL_MS);
+    if (only) {
+      set({ running: false, last: res, timedOut, unanswered });
+      if (unanswered) console.warn("sandbox proxy: %s didn't answer; frames are off", origin ?? "its origin");
+      else if (res.mode === "failed") console.warn("sandbox proxy self-test failed (%s); frames are off", res.checks.filter((c) => !c.ok).map((c) => c.id).join(", "));
+      return;
+    }
     // The stored self-test tracks only the srcdoc gate (never the proxy verdict). Proxy-hosted applets follow this
     // window's in-memory proxy verdict and fall back to srcdoc if it fails or hasn't passed yet.
     let saveFailed = false;
@@ -315,18 +331,22 @@ export function SelfTestRunner() {
   useEffect(() => {
     if (stage === null) return;
     const id = runId.current;
-    const t = window.setTimeout(() => { if (runId.current === id) finish(id, report.current, true); }, TIMEOUT_MS);
+    const t = window.setTimeout(() => { if (runId.current === id) finish(id, report.current, true); }, only ? PROXY_TIMEOUT_MS : TIMEOUT_MS);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runSeq, stage === null]);
 
+  // `proxyOnly` with no origin this page can use (the app's own, or a page that can't be named): nothing to run it in
+  const nowhere = only && !origin;
+  useEffect(() => { if (stage !== null && nowhere) finish(runId.current, null, false, true); }, [stage, nowhere]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (stage === null && proxyStage === null) return null;
   return (
     <>
-      {stage !== null && (
+      {stage !== null && !nowhere && (
         // `selftest`: one of the safety surfaces, drawn in the built-in look whatever the theme (styles.css, the shield)
         <div className="selftest selftest-frames" aria-hidden="true">
-          <ProbeFrame key={`srcdoc-${runSeq}-${STAGES[stage].id}`} html={STAGES[stage].html} nav={STAGES[stage].nav} router={STUB_ROUTER} onDone={(o) => onStage(runSeq, stage, o)} />
+          <ProbeFrame key={`srcdoc-${runSeq}-${STAGES[stage].id}`} html={STAGES[stage].html} nav={STAGES[stage].nav} router={STUB_ROUTER} via={only ? origin : null} onSilent={only ? () => finish(runSeq, null, false, true) : undefined} onDone={(o) => onStage(runSeq, stage, o)} />
         </div>
       )}
       {proxyStage !== null && (

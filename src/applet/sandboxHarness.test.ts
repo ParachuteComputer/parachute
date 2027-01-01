@@ -2,11 +2,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindAvoidingPort, NAV_PROBE_PORT, type BindableServer } from "../../e2e/sandboxPort";
 
-const origPort = process.env.SANDBOX_E2E_PORT;
+const origPort = process.env.SANDBOX_E2E_PORT, origMain = process.env.E2E_PORT;
 
 afterEach(() => {
   if (origPort === undefined) delete process.env.SANDBOX_E2E_PORT;
   else process.env.SANDBOX_E2E_PORT = origPort;
+  if (origMain === undefined) delete process.env.E2E_PORT;
+  else process.env.E2E_PORT = origMain;
   vi.resetModules();
 });
 
@@ -32,6 +34,8 @@ describe("playwright.sandbox.config.ts SANDBOX_E2E_PORT validation", () => {
     "65532",
     "65536",
     "99999",
+    "59995",
+    "59999",
     "4185;touch /tmp/pwn",
     "4185$(id)",
     "4185`id`",
@@ -41,6 +45,18 @@ describe("playwright.sandbox.config.ts SANDBOX_E2E_PORT validation", () => {
     "abc",
   ])("rejects invalid port %j", async (port) => {
     await expect(loadConfig(port)).rejects.toThrow(/SANDBOX_E2E_PORT/);
+  });
+});
+
+describe("playwright.config.ts E2E_PORT validation", () => {
+  const load = async (port: string) => { process.env.E2E_PORT = port; vi.resetModules(); return (await import("../../playwright.config")).default; };
+  it("takes a plain port, and the one after it for the sandbox proxy", async () => {
+    const { command } = (await load("4297")).webServer as { command: string };
+    expect(command).toContain("--port 4297 --strictPort");
+    expect(command).toContain("PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:4298 ");
+  });
+  it.each(["", "0", "65535", "59998", "59999", "4173; touch /tmp/pwn", "4173$(id)", "4173\n", "abc"])("refuses %j", async (port) => {
+    await expect(load(port)).rejects.toThrow(/E2E_PORT/);
   });
 });
 

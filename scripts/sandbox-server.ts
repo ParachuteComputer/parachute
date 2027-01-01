@@ -9,20 +9,24 @@ import { sandboxHeaders } from "../src/applet/sandboxOrigin";
 const read = (name: string) => readFileSync(join(import.meta.dirname, "..", "sandbox", name));
 const FILES: Record<string, string> = { "/sandbox.html": "sandbox.html", "/sandbox.js": "sandbox.js" };
 
-export type SandboxServer = { origin: string; seen: string[]; close(): Promise<void> };
+/** How many of the last requests it remembers. */
+export const SEEN_MAX = 200;
+export type SandboxServer = { origin: string; /** The last requests for its own files (`GET /sandbox.html`). */ seen: string[]; close(): Promise<void> };
 
 /** Serve it on `port` (0: any free one). `ancestors` is asked at each request: the app's page may not have its own port yet. */
 export async function startSandboxServer(port: number, ancestors: () => readonly string[]): Promise<SandboxServer> {
   const seen: string[] = [];
   const server = createServer((req, res) => {
     const path = (req.url ?? "/").split("?")[0];
-    seen.push(`${req.method} ${path}`);
     const file = Object.hasOwn(FILES, path) ? FILES[path] : null;
     const answer = (status: number, body: string | Buffer, as = "", extra: Record<string, string> = {}) => { res.writeHead(status, { ...sandboxHeaders(as, ancestors()), ...extra }); res.end(body); };
     // another name for this address (DNS rebinding) gets nothing
     if (req.headers.host !== `127.0.0.1:${at}`) return answer(404, "not found");
     if (req.method !== "GET") return answer(405, "method not allowed", "", { allow: "GET" });
-    return file ? answer(200, read(file), path) : answer(404, "not found");
+    if (!file) return answer(404, "not found");
+    seen.push(`GET ${path}`);
+    if (seen.length > SEEN_MAX) seen.shift();
+    return answer(200, read(file), path);
   });
   await new Promise<void>((ok, no) => { server.once("error", no); server.listen(port, "127.0.0.1", ok); });
   const at = (server.address() as { port: number }).port;

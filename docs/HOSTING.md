@@ -58,6 +58,12 @@ The app can run its frames on an origin of their own, as it does on a device (do
 each document goes by `postMessage` to a small page there, `sandbox.html`, and runs inside it, so it no longer inherits
 the app page's policy. **No host serves this yet.** Without it every frame is srcdoc and nothing below applies.
 
+**A build told of one needs it.** Its page may frame that origin, so it draws no srcdoc frame at all: a srcdoc frame could
+go there with what it read in the address. At every page load the self-test runs there first (about nine seconds), and until
+it passes the applets, the embeds and the app's own screens in the frame (the vault, the list of applets) say they are
+being checked. If the origin doesn't answer, or the self-test fails, they stay off and say why, and Settings › Applets has
+*Check again*. That includes offline: the origin has no offline copy yet.
+
 Deploy the origin first, then the build that names it.
 
 1. **An origin that holds nothing else**: https, with no cookies, sign-ins or other pages, and never the app's own
@@ -86,18 +92,14 @@ Deploy the origin first, then the build that names it.
    ```
 
    No `X-Frame-Options`: the app's page must be able to frame it. `sandboxHeaders` (`src/applet/sandboxOrigin.ts`) gives
-   the same headers. **Keep no request logs there, or drop their query strings:** until the
-   self-test passes on a page (about ten seconds) and wherever the proxy falls back, frames are srcdoc, and the code in one
-   can go to this origin with what it read in the address. The app stops an applet it sees do that, but not every one,
-   and only after the request is sent.
+   the same headers.
 4. **Build with it**: `PARACHUTE_SANDBOX_ORIGIN=https://<the sandbox origin> npm run build` (the origin alone, no path; the build
    stops on anything else). `dist/hosted.json` then has it as `sandbox`, and in the `csp`'s `frame-src`. A host that
    checks the policy must be told to accept that.
 5. **Check it**: sign in, wait for the self-test, open an applet: its iframe's `src` is on the sandbox origin.
-   Settings › Applets says so if the separate frame failed its self-test.
 
-To turn it off, build without the variable. While the origin can't be reached (offline too) or fails its self-test, frames
-go back to srcdoc, so the page's policy keeps `'unsafe-inline'` for now.
+To turn it off, build without the variable: every frame is srcdoc again. The page's policy keeps `'unsafe-inline'` for now
+either way (APPLET-ORIGIN.md PR 4).
 
 On this machine the dev and preview servers serve the proxy themselves when the origin is `http://127.0.0.1:<port>`:
 `PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:1421 npm run dev`. For a preview, give `vite preview` the same variable as the build.
@@ -127,13 +129,14 @@ and walks: first screen with nothing to type, sign-in back to `/oauth/callback`,
 no refusal in the console, a reload on an applet's and a note's address, and the `?add=` links. What only real Cloud
 shows (its consent page naming Parachute, vaults on a host apart from the sign-in) is walked on Cloud's staging.
 
-The sandbox origin: `playwright.sandbox.config.ts` runs applets through it on a built app and on the dev server, and
-without it; `e2e/hostile.spec.ts` runs a hostile frame both ways, the second on a stand-in host with a sandbox origin
+The sandbox origin: `playwright.sandbox.config.ts` runs applets through it on a built app and on the dev server, with it
+not answering (no frame is drawn), and on a build not told of one; `e2e/hostile.spec.ts` runs a hostile frame both ways, the second on a stand-in host with a sandbox origin
 beside it.
 
 ## Not yet
 
-- **A hosted sandbox origin** (above): no host serves one, and it has no offline copy of its own.
+- **A hosted sandbox origin** (above): no host serves one, and it has no offline copy of its own, so a build told of one
+  draws no frame offline.
 - **Offline in a browser** the app opens (above), but a note typed while offline isn't kept.
 - **A hub's front page.** Core serves `@openparachute/app` (the older hosted app) at `/`, refuses `/oauth/…` there, and
   can't fetch this build as a package. Three things in parachute-core, none started here.

@@ -70,18 +70,10 @@ const inside = (page: Page, frame: string) => (proxied ? page.frameLocator(frame
 const ui = (page: Page) => inside(page, APP);
 /** The app's frame as the shell drew it: the document itself, or the proxy's page around it. */
 const appFrame = async (page: Page): Promise<Frame> => (await (await page.locator(APP).elementHandle())!.contentFrame())!;
-/** The vault in the app's frame. A page uses the proxy once the self-test has passed there, and a frame keeps the way it
- *  was first drawn: so through the proxy a screen without a frame comes first, then the vault within the same page. */
+/** The vault in the app's frame: through the proxy, drawn once the page's self-test has passed there. */
 async function open(page: Page) {
-  if (!door) { await page.goto(AT); return; }
-  const { origin, seen } = door.sandbox!;
-  const loads = () => seen.filter((s) => s === "GET /sandbox.html").length, before = loads();
-  await page.goto(at("/settings/applets"));
-  // the self-test's five stages there
-  await expect.poll(loads, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + 5);
-  await expect(page.locator('iframe[title="Applet self-test"]')).toHaveCount(0, { timeout: 30_000 });
-  await page.evaluate((to) => { history.pushState({}, "", to); dispatchEvent(new PopStateEvent("popstate")); }, AT);
-  await expect(page.locator(APP)).toHaveAttribute("src", `${origin}/sandbox.html?shell=${encodeURIComponent(door.origin)}`);
+  await page.goto(at(AT));
+  if (door) await expect(page.locator(APP)).toHaveAttribute("src", `${door.sandbox!.origin}/sandbox.html?shell=${encodeURIComponent(door.origin)}`, { timeout: 60_000 });
 }
 /** `doc` in the app's frame, in place of its own. */
 async function swap(page: Page, doc: string) {

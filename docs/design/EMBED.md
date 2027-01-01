@@ -217,9 +217,9 @@ runs inside its own proxy page (`sandbox/sandbox.html`). The proxy observes `sec
 it back wrapped with that frame's token, so a `frame-src` violation identifies the frame that navigated and stops only
 it ("«Events» tried to leave its sealed frame and was stopped"), with no second-`load` attribution or page-wide stop.
 
-On the `srcdoc` fallback path (when there is no sandbox origin, as on today's hosted web build, or when this window's proxy self-test
-has not passed, failed, or its `px:load` acknowledgement timed out), the shell's CSP (`frame-src about:`, and the sandbox
-proxy's one origin where there is one) stops
+A web build told of a sandbox origin has no other path: an embed waits for the self-test, or is off. On the `srcdoc` path (when there is no sandbox origin, as on today's hosted web build, or, in the native app, when this window's proxy self-test
+has not passed, failed, or its `px:load` acknowledgement timed out), the shell's CSP (`frame-src about:`, and in the native
+app the sandbox proxy's one loopback origin) stops
 a frame navigating, and the page-level violation event can't say which frame tried. Each frame's element reports a
 `load` after its first; the frame whose element loaded again is the one that navigated, and only it is stopped
 ("«Events» tried to leave its sealed frame and was stopped"). When no single frame can be named (a webview that fires no

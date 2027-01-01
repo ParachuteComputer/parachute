@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { build, defineConfig, type Plugin } from "vite";
+import { build, defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import { startSandboxServer, type SandboxServer } from "./scripts/sandbox-server";
 import { loopbackPort, parseSandboxOrigin } from "./src/applet/sandboxOrigin";
@@ -36,20 +36,22 @@ function hosted(): Plugin {
 }
 
 // The sandbox proxy beside the dev and preview servers, when its origin is on this machine. It starts once the app's
-// server listens (a restarted dev server opens before the old one closes) and lets only that server's page frame it. A port
-// already taken stops the server, as the app's own does (strictPort).
+// server listens (a restarted dev server opens before the old one closes) and lets only that server's page frame it; the
+// app answers nothing until it is up. A port already taken stops the server, as the app's own does (strictPort).
 function sandboxPort(): Plugin {
-  const beside = (app: { once(e: "listening" | "close", f: () => void): unknown; address(): unknown } | null) => {
+  const beside = ({ httpServer: app, middlewares }: Pick<ViteDevServer | PreviewServer, "httpServer" | "middlewares">) => {
     const port = loopbackPort(SANDBOX);
     if (!app || port === null) return;
     let proxy: Promise<SandboxServer> | null = null;
     app.once("listening", () => {
       const at = (app.address() as { port: number }).port;
       proxy = startSandboxServer(port, () => [`http://localhost:${at}`, `http://127.0.0.1:${at}`]);
+      proxy.catch((e: Error) => { console.error(`The sandbox proxy can't start on ${SANDBOX}: ${e.message}`); process.exit(1); });
     });
-    app.once("close", () => { void proxy?.then((p) => p.close()); });
+    middlewares.use((_req, _res, next) => { if (proxy) proxy.then(() => next(), next); else next(); });
+    app.once("close", () => { proxy?.then((p) => p.close(), () => {}); });
   };
-  return { name: "parachute-sandbox", configureServer: (s) => beside(s.httpServer), configurePreviewServer: (s) => beside(s.httpServer) };
+  return { name: "parachute-sandbox", configureServer: beside, configurePreviewServer: beside };
 }
 
 // The note renderer lives in this repo (packages/surface-render, copied from parachute-surface; AUDIT.md), under its

@@ -3,6 +3,8 @@
 // Here the test runs by itself (selftest/run.ts), at first launch and after every update; Settings shows the result.
 // A failed re-run clears the pass; a webview upgrade forces a re-test because the pass is also keyed on the
 // webview runtime (`webview_runtime`: wry/Tauri versions, and on macOS, where the user agent is frozen, WebKit's).
+import { proxyOnly } from "../sandboxTransport";
+
 export const LIVE_AREA_PLATFORMS: readonly string[] = [];
 export const SELFTEST_KEY = "parachute.applets.selftest.v1";
 
@@ -101,15 +103,32 @@ export function runDecision(mode: GateMode | "closed", status: "none" | "ok" | "
 }
 
 /** Live in-memory facts from `selftest/run.tsx` so frame hosts (`frame.tsx`, `Embeds.tsx`) can check this window's
- *  proxy verdict without importing `run.tsx` (which imports `ProbeFrame` -> `frame.tsx`). Absent facts fail closed to
- *  srcdoc. Proxy verdicts are never persisted or shared across windows, and only the self-test sets them. */
-export type ProxyRunFacts = { platform: string; version: string | null; runtime: string | null; gateCap: GateMode | "closed" | null; proxyCap: "failed" | null; running: boolean; proxyRunning?: boolean; proxyMode: ProxyResult | null };
+ *  proxy verdict without importing `run.tsx` (which imports `ProbeFrame` -> `frame.tsx`). Absent facts are no pass. Proxy verdicts are never persisted or shared across windows, and only the self-test sets them. */
+export type ProxyRunFacts = { platform: string; version: string | null; runtime: string | null; gateCap: GateMode | "closed" | null; proxyCap: "failed" | null; running: boolean; proxyRunning?: boolean; proxyMode: ProxyResult | null; /** The sandbox origin never answered this run. */ unanswered?: boolean };
 let proxyFacts: ProxyRunFacts | null = null;
 export function setProxyRunFacts(facts: ProxyRunFacts | null): void {
   proxyFacts = facts;
+  factListeners.forEach((f) => f());
 }
-/** Whether real applet hosts in this window may run through the sandbox proxy right now (false falls back to srcdoc). */
+const factListeners = new Set<() => void>();
+export const subscribeProxyRun = (cb: () => void) => { factListeners.add(cb); return () => { factListeners.delete(cb); }; };
+
+/** Why a frame isn't drawn on a web build told of a sandbox origin (`proxyOnly`): the self-test is still to pass, or it
+ *  failed, or the origin didn't answer. */
+export type FrameOff = "waiting" | "failed" | "unanswered";
+/** May a frame start there now? This window's self-test through the proxy decides, and nothing kept from before. */
+export function proxyOnlyNow(): "open" | FrameOff {
+  const f = proxyFacts;
+  if (!f || f.running || !f.proxyMode) return "waiting";
+  if (f.proxyMode !== "failed") return "open";
+  return f.unanswered ? "unanswered" : "failed";
+}
+/** What a screen says after "off on this device:" when the sandbox origin didn't answer. */
+export const UNANSWERED = "the address they run on didn't answer";
+/** Whether real applet hosts in this window may run through the sandbox proxy right now (false falls back to srcdoc,
+ *  except where there is none to fall back to, `proxyOnly`). */
 export function proxyAllowedNow(): boolean {
+  if (proxyOnly()) return proxyOnlyNow() === "open";
   const f = proxyFacts;
   if (!f || !f.version || !f.runtime || f.running || f.proxyRunning) return false;
   const stored = parseSelfTest(readSelfTestRaw());

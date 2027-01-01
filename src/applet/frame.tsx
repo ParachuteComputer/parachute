@@ -1,6 +1,7 @@
 // The sealed frame (copied from the Uni app's src/interface/frame.tsx). The app's faces go in with the look, as data:
 // URLs (theme/fonts.ts: the frame's content policy allows fonts only so), and the theme event names the same stacks.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SyntheticEvent } from "react";
+import { Link } from "react-router";
 import vaultClientSource from "virtual:vault-client-kit";
 import { modulePage, type CodeKind } from "./code";
 import { kitFor } from "./kits/kitFor";
@@ -15,8 +16,8 @@ import type { Resolved } from "./needs";
 import { judge, loadedAgain, probing } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
-import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxySrc, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme, webSandboxOrigin } from "./sandboxTransport";
-import { proxyAllowedNow } from "./selftest/gate";
+import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxyOnly, proxySrc, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme } from "./sandboxTransport";
+import { type FrameOff, proxyAllowedNow, proxyOnlyNow, subscribeProxyRun } from "./selftest/gate";
 
 export const schemeOf = (t: Record<string, string>): ProxyScheme | undefined => (t.scheme === "light" || t.scheme === "dark" ? t.scheme : undefined);
 
@@ -329,26 +330,18 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   // before the frame is painted with it: a sheet that hangs its first layout is marked already
   useLayoutEffect(() => (sheetShown ? sheetFrameShown() : undefined), [sheetShown]);
 
-  /** A document loaded (`key`: the srcdoc, or its token through the proxy): ready, or a second load (a navigation).
-   *  `sameElement`: this srcdoc iframe had loaded before (one drawn afresh for the same document hadn't). */
-  const docLoaded = useCallback((key: string, sameElement = false) => {
+  /** A document loaded (`key`: the srcdoc, or its token through the proxy): ready, or a second load (a navigation). */
+  const docLoaded = useCallback((key: string) => {
     // a second load of the same document is a navigation (stopped by the host CSP): say which frame it was. (Through the
     // proxy the violation is this frame's own already, and naming it here could clear a srcdoc frame that navigated.)
-    if (loaded.current === key) {
-      if (via) return;
-      loadedAgain(id.current);
-      // on a web build told of a sandbox origin the page's policy lets a frame go there, and says nothing: stopped for that
-      // here, once it has gone. Best effort: one that goes before its first load ends isn't seen (docs/HOSTING.md)
-      if (sameElement && stopOnViolation && webSandboxOrigin()) { session.current?.close(); setStopped("named"); }
-      return;
-    }
+    if (loaded.current === key) { if (!via) loadedAgain(id.current); return; }
     loaded.current = key;
     // the Look's own faces, if they changed since the document was made, before the look that names them
     sendFonts(session.current, true, srcDoc);
     session.current?.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() });
     // the sheet as it is now (it may have changed since the srcdoc was made)
     if (sheetRef.current) session.current?.sendEvent("sheet", sheetCssNow());
-  }, [sendFonts, via, srcDoc, stopOnViolation]);
+  }, [sendFonts, via, srcDoc]);
 
   useEffect(() => { setStopped(false); }, [srcDoc, router, grant, stopOnViolation]);
 
@@ -373,10 +366,6 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       // so no frame is stopped for it (T-476 demo snag 12: Parachute's own applets no longer wait out the self-test's
       // seconds on a first start). The probe's own frame still hears it above: it is the probe's pass
       if (!own && probing() && isNavProbe(blocked)) return;
-      // nor the self-test's proxy refused by a page whose policy doesn't name it (a host still sending an older one):
-      // there is no proxy then, and the frames carry on as srcdoc
-      const proxyAt = own ? null : webSandboxOrigin();
-      if (proxyAt && (blocked === proxyAt || blocked.startsWith(`${proxyAt}/`))) return;
       if (!stopOnViolation) return;
       if (own) { s?.close(); resetProxy(); setStopped("named"); return; }
       // stop this frame if it is the one that navigated, or if no one frame can be named
@@ -449,9 +438,9 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     // through the proxy this is its page (the document's own loads come as messages)
     if (via) { onProxyLoad(el); return; }
     if (el.getAttribute("srcdoc") !== srcDoc) return;
-    const same = loadedEl.current === el;
-    loadedEl.current = el;
-    docLoaded(srcDoc, same);
+    // a frame drawn afresh for the same document (after a stop) hadn't loaded before: this isn't a navigation
+    if (loadedEl.current !== el) { loadedEl.current = el; loaded.current = null; }
+    docLoaded(srcDoc);
   }, [via, srcDoc, onProxyLoad, docLoaded]);
   /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */
   const fromFrame = useCallback((e: MessageEvent): { data: unknown } | null => {
@@ -474,27 +463,45 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
 /** Pick the sandbox proxy transport once per host mount (`AppletFrame`, `EmbedIframe`, `FrameHost`, `BarHost`). Returns
  *  `undefined` briefly only when `proxyAllowedNow()` is true while `sandbox_origin` is still resolving; once latched to
  *  an origin or `null`, later verdict changes never reload a running host or clear `stopped`. Only `fallback()`
- *  (handshake timeout) switches a latched proxy mount to `srcdoc`. */
-export function useHostProxyOrigin(): { via: string | null | undefined; fallback: () => void } {
+ *  (handshake timeout) switches a latched proxy mount to `srcdoc`. On a web build told of a sandbox origin (`proxyOnly`)
+ *  `via` is never null: it is undefined, with `off` saying why, until this window's self-test through the proxy has passed,
+ *  and again on that mount when the proxy doesn't take its document in time (until the self-test is run again). */
+export function useHostProxyOrigin(): { via: string | null | undefined; off: FrameOff | null; fallback: () => void } {
   const origin = useSandboxOrigin();
+  const only = proxyOnly();
+  const may = useSyncExternalStore(subscribeProxyRun, proxyOnlyNow, proxyOnlyNow);
+  const [silent, setSilent] = useState(false);
   const [via, setVia] = useState<string | null | undefined>(() => {
+    if (only) return (may === "open" && origin) || undefined;
     if (!proxyAllowedNow()) return null;
     if (origin === undefined) return undefined;
     return origin || null;
   });
   useEffect(() => {
     if (via !== undefined) return;
+    if (only) {
+      if (may === "waiting") setSilent(false);
+      else if (may === "open" && origin && !silent) setVia(origin);
+      return;
+    }
     if (origin !== undefined) {
       setVia(proxyAllowedNow() && origin ? origin : null);
       return;
     }
     const t = window.setTimeout(() => setVia((cur) => (cur === undefined ? null : cur)), PROXY_ANSWER_MS);
     return () => window.clearTimeout(t);
-  }, [via, origin]);
+  }, [via, origin, only, may, silent]);
   const fallback = useCallback(() => {
-    setVia((cur) => (cur ? null : cur));
-  }, []);
-  return { via, fallback };
+    if (only) setSilent(true);
+    setVia((cur) => (cur ? (only ? undefined : null) : cur));
+  }, [only]);
+  return { via, off: !only || via ? null : silent ? "unanswered" : may === "open" ? "waiting" : may, fallback };
+}
+
+/** In place of a frame that may not start (`useHostProxyOrigin`'s `off`): still checking, or off and why. */
+export function FrameOffNote({ off }: { off: FrameOff }) {
+  if (off === "waiting") return <div className="card selftest frame-off" role="status"><p>Checking that applets are sealed on this device…</p></div>;
+  return <div className="card selftest frame-off" role="alert"><p>This is off on this device: {off === "unanswered" ? "the address it runs on didn't answer" : "the self-test didn't pass"}.</p><p className="selftest-actions"><Link to="/settings/applets">Applets settings</Link></p></div>;
 }
 
 /** How long a real host (`AppletFrame`, `EmbedIframe`) waits after setting the proxy `src` for `sandbox.js`'s `px:ack`
@@ -508,7 +515,7 @@ export const HOST_PROXY_TIMEOUT_MS = 8_000;
  *  the active session token. `attemptRef` is advanced synchronously by `startAttempt()` before `sendDoc` rotates the
  *  token (and on cleanup for Suspense hide, unmount, stop, or reload), so React state only schedules re-render and
  *  never decides staleness for either timer callback. Yields with a plain `setTimeout(0)` before judging so an
- *  already-queued `px:ack` can run first. On timeout, switches only this mount to `srcdoc`; it never calls
+ *  already-queued `px:ack` can run first. On timeout, switches only this mount to `srcdoc` (`proxyOnly`: off); it never calls
  *  `proxyUnreachable()` or sets a window-wide proxy verdict. */
 export function useProxyHandshakeTimeout(
   via: string | null | undefined,
@@ -556,7 +563,7 @@ export function useProxyHandshakeTimeout(
  * sandbox proxy's one origin where there is one: lib.rs `start_sandbox`,
  * hostedPolicy.ts `framing`). With such an origin, once this window's in-memory
  * proxy self-test passed, it runs through the sandbox proxy (`useHostProxyOrigin`); otherwise
- * as srcdoc. Its only door is the contract session.
+ * as srcdoc, or on a web build told of the origin, not at all. Its only door is the contract session.
  */
 export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
   /** An applet's own screen (and Parts, which shows what an applet gets): it gets the person's stylesheet. An applet's
@@ -567,7 +574,7 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {
   // a page with embeds sits in the shell's own margins beside them: its frame is not a page of its own (no column)
   const sized = height !== undefined;
-  const { via, fallback } = useHostProxyOrigin();
+  const { via, off, fallback } = useHostProxyOrigin();
   // the Look's own faces are in the srcdoc as they are now (frameCss.ts fontsFor): the same moment's are what it was made with
   const { srcDoc, baked } = useMemo(() => ({ srcDoc: frameSrcDoc(html, { page: !sized, sheet }), baked: lookFontsNow() }), [html, sized, sheet]);
   const { frame, stopped, onLoad, srcDoc: liveDoc, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, onSession, onReport, sheet, shown: via === undefined ? false : shown, fonts: baked, via: via ?? null });
@@ -575,7 +582,7 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; onElementRef.current?.(el); }, [frame]);
-  if (via === undefined) return null;
+  if (via === undefined) return off && <FrameOffNote off={off} />;
   if (stopped) return <p className="applet-stopped error" role="alert">{stopped === "unnamed" ? PAGE_STOPPED_MESSAGE : STOPPED_MESSAGE}</p>;
   return <iframe key={via ?? "srcdoc"} ref={ref} className={height === undefined ? "applet-frame" : "applet-frame applet-frame-sized"} style={height === undefined ? undefined : { height }} title={title} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={liveDoc} onLoad={onLoad} />;
 }

@@ -8,7 +8,7 @@ import { Glyph } from "../ui/Glyph";
 import { NO_DEVICES } from "../applet/frame";
 import { Link, useNavigate } from "react-router";
 import type { Note } from "@openparachute/surface-client";
-import { PAGE_STOPPED_MESSAGE, useHostProxyOrigin, useProxyHandshakeTimeout, useSealedFrame } from "../applet/frame";
+import { FrameOffNote, PAGE_STOPPED_MESSAGE, useHostProxyOrigin, useProxyHandshakeTimeout, useSealedFrame } from "../applet/frame";
 import { holdPage, pageHeld, releaseFromPage } from "../applet/violations";
 import { buildSrcdoc } from "../applet/srcdoc";
 import { buildKitSource } from "../applet/kits";
@@ -33,7 +33,7 @@ import { deviceGrants } from "../applet/grants";
 import { grantExpiry, fingerprint, type Grant } from "../applet/grant";
 import GrantCard from "../applet/GrantCard";
 import { readPointers, repin, type PointerNote } from "../applet/pointers";
-import { runDecision } from "../applet/selftest/gate";
+import { runDecision, UNANSWERED } from "../applet/selftest/gate";
 import { selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { createRouter } from "../applet/router";
 import { createVaultModule, type VaultDeps } from "../applet/modules/vault";
@@ -240,7 +240,7 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const say = (text: React.ReactNode, extra?: React.ReactNode) => <div className="embed-place embed-said" data-embed={embed.name} role="status"><p>{text}</p>{extra}</div>;
   // still checking (a start, or the self-test running): it runs by itself once the check passes (T-590)
   if (mode === "closed" && selfTestChecking(selfTest)) return say("Checking that applets are sealed on this device…");
-  if (mode === "closed") return say(`Embeds are off on this device: ${selfTest.last?.mode === "failed" ? `the self-test didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : selfTest.saveFailed && selfTest.last ? "the self-test passed, but its result could not be saved" : selfTest.last ? "no matching self-test result is stored" : "the self-test couldn't run"}.`, <Link to="/settings/applets">Applets settings</Link>);
+  if (mode === "closed") return say(`Embeds are off on this device: ${selfTest.unanswered ? UNANSWERED : selfTest.last?.mode === "failed" ? `the self-test didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : selfTest.saveFailed && selfTest.last ? "the self-test passed, but its result could not be saved" : selfTest.last ? "no matching self-test result is stored" : "the self-test couldn't run"}.`, <Link to="/settings/applets">Applets settings</Link>);
   if (place.state === "reading") return <div className="embed-place embed-said" data-embed={embed.name} aria-busy="true"><p className="quiet">Opening «{embed.name}»…</p></div>;
   if (place.state === "no-sign-in") return say(`This comes from «${place.vault}» at «${place.host}» (as its record says), and this device doesn't read that vault yet: open it in Settings, or add its Parachute.`, <Link to="/add">Add a Parachute</Link>);
   if (place.state === "offline") return say(`${place.vault} can't be reached right now.`);
@@ -408,7 +408,7 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
 
 function EmbedIframe({ html, name, router, grant, ready, height, props, onPageStopped, frameEl }: { html: string; name: string; router: ReturnType<typeof createRouter>; grant: ReturnType<typeof resolvedOf>; ready: unknown; height: number; props: Record<string, unknown>; onPageStopped: () => void;
   /** where the frame's element is told, for what counts as a tap in it (app.open) */ frameEl: React.MutableRefObject<HTMLIFrameElement | null> }) {
-  const { via, fallback } = useHostProxyOrigin();
+  const { via, off, fallback } = useHostProxyOrigin();
   const tokens = () => embedTokens(tokensNow() as unknown as Record<string, string>, effectiveThemeNow().accent);
   const srcDoc = useMemo(() => buildSrcdoc(html, { kitSource: KIT, headExtra: frameHead(cssOf(tokens() as never), { page: false, fonts: false }) }), [html]); // eslint-disable-line react-hooks/exhaustive-deps
   const { frame, stopped, onLoad, srcDoc: live, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, tokens, via: via ?? null, onSession: (s) => { session.current = s; } });
@@ -418,7 +418,7 @@ function EmbedIframe({ html, name, router, grant, ready, height, props, onPageSt
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; return; } session.current?.sendEvent("props", props); }, [JSON.stringify(props)]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (stopped === "unnamed") onPageStopped(); }, [stopped]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (via === undefined) return null;
+  if (via === undefined) return off && <FrameOffNote off={off} />;
   if (stopped === "unnamed") return <p className="embed-said error" role="alert">{PAGE_STOPPED_MESSAGE}</p>;
   if (stopped) return <p className="embed-said error" role="alert">«{name}» tried to leave its sealed frame and was stopped.</p>;
   return <iframe key={via ?? "srcdoc"} ref={ref} className="embed-frame" title={name} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={live} onLoad={onLoad} style={{ height }} />;

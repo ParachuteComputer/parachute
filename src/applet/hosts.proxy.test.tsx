@@ -180,49 +180,32 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     expect(frame.hasAttribute("srcdoc")).toBe(false);
   });
 
-  it.each([["told of", "https://frames.example", true], ["not told of", null, false]] as const)("a srcdoc applet that loads again on a web build %s a sandbox origin: the page's policy may have let it go there", async (_l, origin, stops) => {
-    vi.stubGlobal("__SANDBOX_ORIGIN__", origin);
-    await seedPass("sealed");
-    const view = await loadAppletFrame();
-    const frame = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
-    await waitFor(() => expect(frame.getAttribute("srcdoc")).toBeTruthy());
-    // (jsdom may have fired the first load itself)
-    act(() => { frame.dispatchEvent(new Event("load")); });
-    act(() => { frame.dispatchEvent(new Event("load")); });
-    expect(view.queryByRole("alert")?.textContent ?? null).toBe(stops ? view.STOPPED_MESSAGE : null);
-  });
-
-  it("a srcdoc applet drawn afresh after it was stopped isn't stopped again for its first load", async () => {
-    vi.stubGlobal("__SANDBOX_ORIGIN__", "https://frames.example");
+  it("a srcdoc applet drawn afresh after it was stopped is told it is ready, and isn't taken for one that left", async () => {
     await seedPass("sealed");
     const { default: AppletFrame } = await import("./frame");
-    const draw = (router: ReturnType<typeof createRouter>) => <AppletFrame html="<p>again</p>" title="Demo" router={router} grant={GRANT} ready={{}} />;
+    const violations = await import("./violations");
+    const left = vi.spyOn(violations, "loadedAgain");
+    const told: unknown[][] = [];
+    const onElement = (el: HTMLIFrameElement | null) => {
+      if (!el) return;
+      const got: unknown[] = [];
+      told.push(got);
+      Object.defineProperty(el, "contentWindow", { value: { postMessage: (m: unknown) => got.push(m) } });
+    };
+    const draw = (router: ReturnType<typeof createRouter>) => <AppletFrame html="<p>again</p>" title="Demo" router={router} grant={GRANT} ready={{}} onElement={onElement} />;
     const view = render(draw(createRouter([])));
     const drawn = () => waitFor(() => { const f = view.container.querySelector("iframe.applet-frame"); expect(f?.getAttribute("srcdoc")).toBeTruthy(); return f!; });
     const first = await drawn();
     act(() => { first.dispatchEvent(new Event("load")); });
     act(() => { first.dispatchEvent(new Event("load")); });
-    expect(view.getByRole("alert")).toBeTruthy();
+    act(() => { document.dispatchEvent(Object.assign(new Event("securitypolicyviolation"), { effectiveDirective: "frame-src", blockedURI: "https://out.example/" })); });
+    await waitFor(() => expect(view.getByRole("alert")).toBeTruthy());
+    left.mockClear();
     view.rerender(draw(createRouter([])));
     const second = await drawn();
-    // (jsdom fires its first load itself)
-    await act(() => new Promise((r) => setTimeout(r, 200)));
     expect(second).not.toBe(first);
-    expect(view.queryByRole("alert")).toBeNull();
-  });
-
-  it("a page whose policy refuses the sandbox origin stops no srcdoc applet for it", async () => {
-    vi.stubGlobal("__SANDBOX_ORIGIN__", "https://frames.example");
-    await seedPass("sealed");
-    const view = await loadAppletFrame();
-    await waitFor(() => expect(view.container.querySelector("iframe.applet-frame")?.getAttribute("srcdoc")).toBeTruthy());
-    const refused = (blockedURI: string) => act(() => { document.dispatchEvent(Object.assign(new Event("securitypolicyviolation"), { effectiveDirective: "frame-src", blockedURI })); });
-    for (const blocked of ["https://frames.example", "https://frames.example/sandbox.html?shell=x"]) refused(blocked);
-    await act(() => new Promise((r) => setTimeout(r, 600)));
-    expect(view.queryByRole("alert")).toBeNull();
-    // another address still does
-    refused("https://frames.example.evil.example/");
-    await waitFor(() => expect(view.getByRole("alert")).toBeTruthy());
+    await waitFor(() => expect(told.at(-1)).toContainEqual(expect.objectContaining({ uni: 1, event: "ready" })));
+    expect(left).not.toHaveBeenCalled();
   });
 
   it("stops on a frame-src violation from the proxy, and ignores forged, stale, or bad-origin violations", async () => {

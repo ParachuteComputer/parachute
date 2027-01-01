@@ -1,9 +1,10 @@
 import { defineConfig, devices } from "@playwright/test";
+import { testPort } from "./e2e/sandboxPort";
 
 // E2E_PORT: another port for the web build, so two runs can share a machine
-const PORT = process.env.E2E_PORT ?? "4173";
+const PORT = testPort("E2E_PORT", process.env.E2E_PORT ?? "4173", 1);
 // where the second build below expects its sandbox proxy (e2e/cloudDoor.ts serves it there): the port after
-const SANDBOX_PORT = Number(PORT) + 1;
+const SANDBOX_PORT = PORT + 1;
 
 // Against the web build (vite preview) and a real hub started by e2e/hub.ts.
 export default defineConfig({

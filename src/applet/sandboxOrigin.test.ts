@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { get } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startSandboxServer } from "../../scripts/sandbox-server";
+import { SEEN_MAX, startSandboxServer } from "../../scripts/sandbox-server";
 import { loopbackPort, parseSandboxOrigin, sandboxHeaders } from "./sandboxOrigin";
 
 describe("parseSandboxOrigin", () => {
@@ -16,6 +16,8 @@ describe("parseSandboxOrigin", () => {
     expect(loopbackPort("http://127.0.0.1:4174")).toBe(4174);
     expect(loopbackPort("https://frames.example:8443")).toBeNull();
     expect(loopbackPort(null)).toBeNull();
+    // nor for an address the proxy can't be at
+    for (const o of ["http://127.0.0.1:59999", "http://127.0.0.1:80", "http://127.0.0.1:99999"]) expect(loopbackPort(o), o).toBeNull();
   });
 });
 
@@ -45,6 +47,10 @@ describe("what the proxy's host sends", () => {
       for (const path of ["/", "/package.json", "/%2e%2e/package.json", "/constructor"]) expect((await ask(`${s.origin}${path}`)).status, path).toBe(404);
       expect((await ask(`${s.origin}/sandbox.html`, { method: "POST" })).status).toBe(405);
       expect((await ask(`${s.origin}/sandbox.html`, { headers: { host: `rebound.example:${new URL(s.origin).port}` } })).status).toBe(404);
+      // it remembers what it served, not what it was asked for, and only the last of it
+      expect(s.seen).toEqual(["GET /sandbox.html", "GET /sandbox.js"]);
+      for (let i = 0; i < SEEN_MAX; i++) await ask(`${s.origin}/sandbox.js?${i}`);
+      expect(s.seen).toEqual(Array(SEEN_MAX).fill("GET /sandbox.js"));
     } finally { await s.close(); }
   });
 });

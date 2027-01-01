@@ -2,8 +2,8 @@
 // sandbox/sandbox.html on an origin of its own, and runs in the proxy's own srcdoc frame there, so it never inherits the
 // app page's policy. In the shell the proxy is served on loopback (src-tauri/src/sandbox_server.rs), and the page's
 // frame-src names that one origin (lib.rs `start_sandbox`). On the web the build names it (vite.config.ts,
-// PARACHUTE_SANDBOX_ORIGIN; docs/HOSTING.md). Where there is none (a web build not told of one, the shell on the dev
-// server, tests) a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token, scheme? }`, `{ px: "scheme", scheme }`, and
+// PARACHUTE_SANDBOX_ORIGIN; docs/HOSTING.md), and there a frame runs through it or not at all. Where there is none (a web
+// build not told of one, the shell on the dev server, tests) a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token, scheme? }`, `{ px: "scheme", scheme }`, and
 // `{ px: "msg", data }` to the proxy; `{ px: "ack", token }` (sent before the inner document loads),
 // `{ px: "load", token }`, `{ px: "msg", token, data }` (the document's own, always wrapped) and
 // `{ px: "violation", token }` back.
@@ -35,6 +35,9 @@ export function shellOrigin(): string | null {
 }
 
 const usable = (o: unknown): string | null => (typeof o === "string" && LOOPBACK.test(o) && shellOrigin() ? o : null);
+/** Is this a web build told of a sandbox origin? Its page may frame that origin, so no frame here is ever srcdoc (one could
+ *  go there with what it read): each waits for this window's self-test through the proxy, and is off without a pass. */
+export const proxyOnly = (): boolean => !inShell() && __SANDBOX_ORIGIN__ !== null;
 /** The web build's own, if this page isn't on it: a proxy on the app's origin would be no origin of its own. Null in the
  *  shell, which has its own (`sandboxOrigin`). */
 export const webSandboxOrigin = (): string | null => {

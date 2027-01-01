@@ -7,7 +7,7 @@
 // this door's page alone: e2e/hostile.spec.ts.
 import { createServer, type Server } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize } from "node:path";
+import { extname, join, normalize, sep } from "node:path";
 import { hubState } from "./hub";
 import { loopbackPort } from "../src/applet/sandboxOrigin";
 import { startSandboxServer } from "../scripts/sandbox-server";
@@ -36,7 +36,7 @@ export async function startCloudDoor(build = "dist"): Promise<CloudDoor> {
     if (path === "/.well-known/parachute-account") return void setTimeout(() => send(200, "application/json", JSON.stringify({ issuer: hub.origin, door: "cloud", account_mcp_endpoint: `${hub.origin}/account/mcp`, vault_url_template: `${hub.origin}/vault/{name}` })), slowMs);
     if (KEPT.some((k) => k.test(path))) return send(503, "application/json", JSON.stringify({ error: "route_missing" }));
     const file = normalize(join(DIST, path));
-    if (file.startsWith(DIST) && path !== "/" && existsSync(file) && statSync(file).isFile()) return send(200, TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
+    if (file.startsWith(DIST + sep) && path !== "/" && existsSync(file) && statSync(file).isFile()) return send(200, TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
     // any other address: the app's page (Cloud's not_found_handling = "single-page-application")
     return send(req.method === "GET" ? 200 : 405, TYPES[".html"], readFileSync(join(DIST, "index.html")));
   });
