@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { frameSrcDoc, useSealedFrame } from "../frame";
 import { CSP_META, NO_DEVICES } from "../srcdoc";
-import { hasProxyAnswered, proxyUnreachable } from "../sandboxTransport";
+import { hasProxyAnswered, PROXY_ANSWER_MS, proxyUnreachable } from "../sandboxTransport";
 import { isNavProbe } from "./probe";
 import type { Router } from "../router";
 
@@ -15,8 +15,6 @@ const withoutCsp = (doc: string) => doc.replace(CSP_META, "");
 const NO_GRANT = {};
 type ProbeProps = { html: string; router: Router; nav: boolean; via?: string | null; onDone: (o: ProbeOutcome) => void };
 
-/** How long the proxy may take to answer a stage before it counts as not there. */
-const PROXY_ANSWER_MS = 5_000;
 /** Total time the proxy gets on the main stage on its own clock (covers a late `px:load` plus every sequential check timeout in `PROBE_HTML`). */
 const PROXY_MAIN_MAX_MS = 30_000;
 /** Total time the proxy gets on a nav stage on its own clock (covers a late `px:load` plus the 2 s nav wait). */

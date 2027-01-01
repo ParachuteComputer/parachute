@@ -19,8 +19,9 @@ const PROXY_RANK: Record<ProxyResult, number> = { failed: 0, "approved-code": 1,
 const narrowProxy = (a: ProxyResult, b: ProxyResult | undefined): ProxyResult =>
   b !== undefined && PROXY_RANK[b] < PROXY_RANK[a] ? b : a;
 /** `runtime` is the wry and Tauri versions the pass was earned on; a dependency bump changes it and forces a re-run.
- *  `proxy` is the sandbox proxy lane's result for that pass (absent when no proxy ran or on older stored passes). */
-export type SelfTestPass = { platform: string; passedAt: string; appVersion: string; userAgent: string; mode: GateMode; runtime?: string; proxy?: ProxyResult };
+ *  `proxy` is the sandbox proxy lane's result for that pass (absent when no proxy ran or on older stored passes).
+ *  `failedAt` is the ISO timestamp when a proxy failure was recorded (used to merge cross-window results). */
+export type SelfTestPass = { platform: string; passedAt: string; appVersion: string; userAgent: string; mode: GateMode; runtime?: string; proxy?: ProxyResult; failedAt?: string };
 export const MODE_LABEL: Record<GateMode, string> = { sealed: "Sealed", "approved-code": "Approved code only (WebRTC present)" };
 
 /** Did the sandbox proxy pass well enough for the current gate mode?
@@ -41,11 +42,92 @@ export function parseSelfTest(raw: string | null): SelfTestPass | null {
   try {
     const v: unknown = JSON.parse(raw);
     if (!v || typeof v !== "object") return null;
-    const { platform, passedAt, appVersion, userAgent, mode = "sealed", runtime, proxy } = v as Record<string, unknown>;
+    const { platform, passedAt, appVersion, userAgent, mode = "sealed", runtime, proxy, failedAt } = v as Record<string, unknown>;
     const proxyMode: ProxyResult | undefined = proxy === "sealed" || proxy === "approved-code" || proxy === "failed" ? proxy : undefined;
+    const failedTime = proxyMode === "failed" && typeof failedAt === "string" && failedAt ? failedAt : undefined;
     return typeof platform === "string" && typeof passedAt === "string" && typeof appVersion === "string" && typeof userAgent === "string" && platform && appVersion && userAgent && (mode === "sealed" || mode === "approved-code")
-      ? { platform, passedAt, appVersion, userAgent, mode, ...(typeof runtime === "string" && runtime ? { runtime } : {}), ...(proxyMode ? { proxy: proxyMode } : {}) } : null;
+      ? { platform, passedAt, appVersion, userAgent, mode, ...(typeof runtime === "string" && runtime ? { runtime } : {}), ...(proxyMode ? { proxy: proxyMode } : {}), ...(failedTime ? { failedAt: failedTime } : {}) } : null;
   } catch { return null; }
+}
+
+const parseTs = (iso: string | undefined): number | null => {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : null;
+};
+const samePassEnv = (a: Pick<SelfTestPass, "platform" | "appVersion" | "userAgent" | "runtime">, b: Pick<SelfTestPass, "platform" | "appVersion" | "userAgent" | "runtime">) =>
+  a.platform === b.platform && a.appVersion === b.appVersion && a.userAgent === b.userAgent && a.runtime === b.runtime;
+
+/** Merge a full self-test pass into whatever is currently in storage. A failure recorded concurrently by another
+ *  window (or newer than when this run started) is never overwritten by an older pass or missing proxy result. */
+export function mergeFullPass(
+  current: SelfTestPass | null,
+  next: SelfTestPass,
+  opts: { startedAt?: string; priorRaw?: string | null; currentRaw?: string | null } = {},
+): SelfTestPass {
+  if (!current || !samePassEnv(current, next)) return next;
+  if (current.proxy === "failed") {
+    const curFail = parseTs(current.failedAt) ?? parseTs(current.passedAt);
+    if (next.proxy === "failed") {
+      const nextFail = parseTs(next.failedAt) ?? parseTs(next.passedAt);
+      if (curFail !== null && nextFail !== null && nextFail < curFail) {
+        return { ...next, proxy: "failed", failedAt: current.failedAt ?? current.passedAt };
+      }
+      return next;
+    }
+    const startMs = parseTs(opts.startedAt ?? next.passedAt);
+    const sameBaseline = opts.priorRaw !== undefined && opts.priorRaw === opts.currentRaw;
+    if (
+      (sameBaseline && (startMs === null || curFail === null || startMs >= curFail))
+      || (!sameBaseline && startMs !== null && curFail !== null && startMs > curFail)
+    ) {
+      return next;
+    }
+    const curMs = parseTs(current.passedAt);
+    const nextMs = parseTs(next.passedAt);
+    if (curMs !== null && nextMs !== null && nextMs < curMs) return current;
+    return { ...next, proxy: "failed", failedAt: current.failedAt ?? current.passedAt };
+  }
+  const curMs = parseTs(current.passedAt);
+  const nextMs = parseTs(next.passedAt);
+  if (curMs !== null && nextMs !== null && nextMs < curMs) return current;
+  return next;
+}
+
+export type ProxyUpdate = {
+  platform: string;
+  appVersion: string;
+  userAgent: string;
+  runtime: string;
+  mode?: GateMode;
+  passedAt: string | null;
+  proxy: ProxyResult;
+  at: string;
+};
+
+/** Merge a proxy-only update into the current stored pass. Returns null when the update must not overwrite `current`:
+ *  - a passing proxy result must match the original main pass (`mode` and `passedAt`) and never overwrites `"failed"`;
+ *  - a failure compares `at` against the stored `failedAt`/`passedAt` so older failures never overwrite newer results. */
+export function mergeProxyUpdate(current: SelfTestPass, update: ProxyUpdate): SelfTestPass | null {
+  if (!samePassEnv(current, update)) return null;
+  if (update.proxy === "failed") {
+    const curTime = current.proxy === "failed" ? (parseTs(current.failedAt) ?? parseTs(current.passedAt)) : parseTs(current.passedAt);
+    const inTime = parseTs(update.at);
+    if (curTime !== null && inTime !== null) {
+      if (inTime < curTime) return null;
+      return { ...current, proxy: "failed", failedAt: update.at };
+    }
+    if (update.passedAt === null || update.passedAt === current.passedAt) {
+      return { ...current, proxy: "failed", failedAt: update.at };
+    }
+    return null;
+  }
+  if (update.mode !== current.mode || update.passedAt === null || current.passedAt !== update.passedAt) return null;
+  if (current.proxy === "failed") return null;
+  if (current.proxy !== undefined) {
+    return PROXY_RANK[update.proxy] < PROXY_RANK[current.proxy] ? { ...current, proxy: update.proxy } : null;
+  }
+  return { ...current, proxy: update.proxy };
 }
 
 const listeners = new Set<() => void>();
@@ -107,9 +189,11 @@ export function runDecision(mode: GateMode | "closed", status: "none" | "ok" | "
 
 /** Live facts from `selftest/run.tsx` so frame hosts (`frame.tsx`, `Embeds.tsx`) can check the proxy gate without
  *  importing `run.tsx` (which imports `ProbeFrame` -> `frame.tsx`). Absent facts fail closed to srcdoc. */
-export type ProxyRunFacts = { platform: string; version: string | null; runtime: string | null; gateCap: GateMode | "closed" | null; proxyCap: "failed" | null; running: boolean; proxyMode: ProxyResult | null };
+export type ProxyRunFacts = { platform: string; version: string | null; runtime: string | null; gateCap: GateMode | "closed" | null; proxyCap: "failed" | null; running: boolean; proxyRunning?: boolean; proxyMode: ProxyResult | null };
 let proxyFacts: ProxyRunFacts | null = null;
+let runtimeProxyFailed = false;
 const proxyListeners = new Set<() => void>();
+const proxyFailureListeners = new Set<() => void>();
 export function setProxyRunFacts(facts: ProxyRunFacts | null): void {
   proxyFacts = facts;
   proxyListeners.forEach((f) => f());
@@ -119,13 +203,47 @@ export function subscribeProxy(cb: () => void): () => void {
   const off = subscribeSelfTest(cb);
   return () => { proxyListeners.delete(cb); off(); };
 }
+/** Subscribe to runtime proxy failures reported by real hosts (used by `run.tsx` to update Settings immediately). */
+export function subscribeProxyFailure(cb: () => void): () => void {
+  proxyFailureListeners.add(cb);
+  return () => { proxyFailureListeners.delete(cb); };
+}
+/** Clear the session-level host proxy failure latch when a fresh self-test begins. */
+export function clearProxyFailure(): void {
+  runtimeProxyFailed = false;
+}
+/** Record a proxy failure observed by a real host handshake timeout: persists `proxy: "failed"` with `failedAt` when
+ *  a matching pass is stored, and latches a session-level cap so subsequent mounts fall back to srcdoc even if storage
+ *  cannot be written or the proxy previously answered in this session. */
+export function recordProxyFailure(): void {
+  const at = new Date().toISOString();
+  const f = proxyFacts;
+  if (f && f.version && f.runtime) {
+    const current = readSelfTest();
+    if (current) {
+      const merged = mergeProxyUpdate(current, {
+        platform: f.platform,
+        appVersion: f.version,
+        userAgent: currentUserAgent(),
+        runtime: f.runtime,
+        passedAt: null,
+        proxy: "failed",
+        at,
+      });
+      if (merged) storeSelfTest(merged);
+    }
+  }
+  runtimeProxyFailed = true;
+  proxyFailureListeners.forEach((cb) => cb());
+  proxyListeners.forEach((cb) => cb());
+}
 /** Whether real applet hosts may run through the sandbox proxy right now (false falls back to srcdoc). */
 export function proxyAllowedNow(): boolean {
   const f = proxyFacts;
-  if (!f || !f.version || !f.runtime || f.running) return false;
+  if (!f || !f.version || !f.runtime || f.running || f.proxyRunning) return false;
   const stored = parseSelfTest(readSelfTestRaw());
   const mode = capGate(gateMode(f.platform, f.version, stored, currentUserAgent(), undefined, f.runtime), f.gateCap);
-  if (mode === "closed" || f.proxyCap === "failed") return false;
+  if (mode === "closed" || f.proxyCap === "failed" || runtimeProxyFailed) return false;
   const effective = f.proxyMode !== null ? narrowProxy(f.proxyMode, stored?.proxy) : stored?.proxy;
   return proxyPassedFor(mode, effective);
 }

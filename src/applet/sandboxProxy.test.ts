@@ -55,6 +55,7 @@ function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
     },
   };
   const fakeDocument = {
+    documentElement: parsed.documentElement,
     getElementById: (id: string) => parsed.getElementById(id),
     addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
       const list = docListeners.get(type) ?? [];
@@ -87,6 +88,7 @@ function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
   return {
     get inner() { return currentInner(); },
     get fakeInner() { return currentInnerWin(); },
+    root: parsed.documentElement,
     fakeParent,
     stranger,
     fakeWindow,
@@ -101,6 +103,8 @@ function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
 describe("sandbox/sandbox.html", () => {
   it("keeps the inner iframe strictly sealed and loads ./sandbox.js without a meta CSP", () => {
     expect(SANDBOX_HTML).toContain('<script src="./sandbox.js"></script>');
+    expect(SANDBOX_HTML).toContain('<meta name="color-scheme" content="light dark">');
+    expect(SANDBOX_HTML).toContain("background: transparent;");
     expect(SANDBOX_HTML).not.toMatch(/http-equiv=["']Content-Security-Policy["']/i);
     const tag = /<iframe\b[^>]*>/i.exec(SANDBOX_HTML)?.[0] ?? "";
     expect(tag).toMatch(/\bsandbox="allow-scripts"/);
@@ -272,5 +276,34 @@ describe("sandbox/sandbox.js relay", () => {
     expect(px.inner.srcdoc).toBe("<p>tauri</p>");
     px.fireInnerLoad();
     expect(px.toShell).toEqual([{ msg: { px: "load", token: "t" }, targetOrigin: "tauri://localhost" }]);
+  });
+
+  it("applies only allow-listed light/dark color schemes from the validated shell parent", () => {
+    const px = mountProxy();
+    px.sendMessage(px.stranger, SHELL_ORIGIN, { px: "scheme", scheme: "dark" });
+    px.sendMessage(px.fakeParent, OTHER_ORIGIN, { px: "scheme", scheme: "dark" });
+    px.sendMessage(px.fakeParent, "null", { px: "scheme", scheme: "dark" });
+    expect(px.root.style.colorScheme).toBe("");
+
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>dark</p>", token: "t", scheme: "dark" });
+    expect(px.root.style.colorScheme).toBe("dark");
+
+    // Inner frame cannot change color scheme (gets wrapped as px:msg).
+    px.sendMessage(px.fakeInner, "null", { px: "scheme", scheme: "light" });
+    expect(px.root.style.colorScheme).toBe("dark");
+    expect(px.toShell).toEqual([{ msg: { px: "msg", token: "t", data: { px: "scheme", scheme: "light" } }, targetOrigin: SHELL_ORIGIN }]);
+
+    // Invalid values are ignored; valid parent scheme updates live.
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "scheme", scheme: "dark; background: red" });
+    expect(px.root.style.colorScheme).toBe("dark");
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "scheme", scheme: "light" });
+    expect(px.root.style.colorScheme).toBe("light");
+
+    // An unlocked proxy must not lock shellOrigin on px:scheme.
+    const unlocked = mountProxy("");
+    unlocked.sendMessage(unlocked.fakeParent, OTHER_ORIGIN, { px: "scheme", scheme: "dark" });
+    expect(unlocked.root.style.colorScheme).toBe("");
+    unlocked.sendMessage(unlocked.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>ok</p>", token: "t2" });
+    expect(unlocked.inner.srcdoc).toBe("<p>ok</p>");
   });
 });

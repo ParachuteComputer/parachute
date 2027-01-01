@@ -12,6 +12,10 @@ import { inShell } from "../vault/oauth";
 const SHELL_ORIGIN = /^(?:https?:\/\/[^/\s?#@]+|tauri:\/\/localhost)$/;
 /** What the shell's server is at (sandbox_server.rs binds 127.0.0.1 only). */
 const LOOPBACK = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/;
+/** How long the proxy may take to acknowledge a frame load before falling back to srcdoc. */
+export const PROXY_ANSWER_MS = 5_000;
+/** Color schemes accepted by sandbox.js for matching embed transparency across light/dark themes. */
+export type ProxyScheme = "light" | "dark";
 
 // Test seam, compiled in only when the build sets VITE_APPLET_TESTHOOKS=1 (the proxy's own Playwright build,
 // playwright.sandbox.config.ts): the proxy's origin a browser test serves sandbox/ on, as the shell would give it.
@@ -70,7 +74,8 @@ export function useSandboxOrigin(): string | null | undefined {
 }
 
 /** The proxy never answered a frame (a webview that won't frame loopback, a listener that died): there is none from here
- *  on, until the app starts again. Ignored once the proxy has already answered in this session. */
+ *  on, until the app starts again. Ignored once the proxy has already answered in this session (real hosts still call
+ *  `recordProxyFailure()` and fall back on their own mount). */
 export function proxyUnreachable() {
   if (known === null || answeredBefore) return;
   console.warn("sandbox proxy: no answer from it; frames stay srcdoc");
@@ -105,5 +110,8 @@ export function fromProxy(e: MessageEvent, frame: HTMLIFrameElement | null, toke
 // targetOrigin must be "*": the proxy's frame is sandboxed, so its origin is opaque (Open experiments #2)
 /** A message for the document in the proxy. */
 export const toProxy = (frame: HTMLIFrameElement | null, data: unknown) => frame?.contentWindow?.postMessage({ px: "msg", data }, "*");
+/** Tell the proxy page the shell's current light/dark color scheme so transparent embeds stay transparent. */
+export const setProxyScheme = (frame: HTMLIFrameElement | null, scheme: ProxyScheme) => frame?.contentWindow?.postMessage({ px: "scheme", scheme }, "*");
 /** A document for the proxy to load once in its frame; its `load`, `msg`, and `violation` come back with `token`. */
-export const loadInProxy = (frame: HTMLIFrameElement | null, srcdoc: string, token: string) => frame?.contentWindow?.postMessage({ px: "load", srcdoc, token }, "*");
+export const loadInProxy = (frame: HTMLIFrameElement | null, srcdoc: string, token: string, scheme?: ProxyScheme) =>
+  frame?.contentWindow?.postMessage(scheme === "light" || scheme === "dark" ? { px: "load", srcdoc, token, scheme } : { px: "load", srcdoc, token }, "*");

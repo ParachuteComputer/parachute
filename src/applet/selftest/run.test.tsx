@@ -743,4 +743,184 @@ describe("the self-test, from a start", () => {
     expect(proxyAllowedNow()).toBe(false);
     expect(storeSelfTest({ platform: run.PLATFORM, passedAt: "", appVersion: "x", userAgent: "y", mode: "sealed" })).toBe(true);
   }, 15_000);
+
+  it("never lets a delayed proxy pass overwrite another window's newer proxy failure (Codex N1)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"));
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    const { run } = await start();
+    const { proxyAllowedNow, readSelfTest, storeSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    // Window A's srcdoc passes at 00:00:00Z, proxy is still running.
+    await pass();
+    const mainPass = readSelfTest()!;
+    expect(mainPass.proxy).toBeUndefined();
+
+    // Window B records a newer main pass with a proxy failure at 00:00:05Z.
+    vi.setSystemTime(new Date("2027-01-01T00:00:05.000Z"));
+    const newerFailure = { ...mainPass, passedAt: "2027-01-01T00:00:04.000Z", proxy: "failed" as const, failedAt: "2027-01-01T00:00:05.000Z" };
+    act(() => { storeSelfTest(newerFailure); });
+
+    // Window A's delayed proxy pass finishes at 00:00:10Z: must NOT overwrite Window B's failure.
+    vi.setSystemTime(new Date("2027-01-01T00:00:10.000Z"));
+    await passProxy();
+    expect(readSelfTest()).toEqual(newerFailure);
+    expect(proxyAllowedNow()).toBe(false);
+    expect(runState(run).proxyCap).toBe("failed");
+
+    // Same passedAt failure (e.g. from a real host timeout during Window A's probe) also wins over Window A's pass.
+    act(() => { run.runSelfTest(); });
+    await act(async () => { vi.setSystemTime(new Date("2027-01-01T00:00:20.000Z")); });
+    await pass();
+    const secondPass = readSelfTest()!;
+    vi.setSystemTime(new Date("2027-01-01T00:00:21.000Z"));
+    act(() => { storeSelfTest({ ...secondPass, proxy: "failed", failedAt: "2027-01-01T00:00:21.000Z" }); });
+    await passProxy();
+    expect(readSelfTest()?.proxy).toBe("failed");
+    expect(readSelfTest()?.failedAt).toBe("2027-01-01T00:00:21.000Z");
+    expect(proxyAllowedNow()).toBe(false);
+
+    // A fresh full rerun in this window after the failure clears it when both lanes pass (even in the same ms).
+    act(() => { run.runSelfTest(); });
+    await pass();
+    await passProxy();
+    expect(readSelfTest()?.proxy).toBe("sealed");
+    expect(readSelfTest()?.failedAt).toBeUndefined();
+    expect(proxyAllowedNow()).toBe(true);
+  }, 15_000);
+
+  it("never lets a delayed finish() overwrite a newer proxy failure recorded by another window while running", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"));
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    const { run } = await start();
+    const { proxyAllowedNow, readSelfTest, storeSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    // Proxy finishes first with a pass while srcdoc is still running.
+    await passProxy();
+    const s = runState(run);
+    // Window B records a newer proxy failure at 00:00:05Z while Window A's run is still in flight.
+    vi.setSystemTime(new Date("2027-01-01T00:00:05.000Z"));
+    act(() => {
+      storeSelfTest({ platform: run.PLATFORM, passedAt: "2027-01-01T00:00:04.000Z", appVersion: s.version!, userAgent: navigator.userAgent, mode: "sealed", runtime: s.runtime!, proxy: "failed", failedAt: "2027-01-01T00:00:05.000Z" });
+    });
+    vi.setSystemTime(new Date("2027-01-01T00:00:10.000Z"));
+    await pass();
+    expect(readSelfTest()?.proxy).toBe("failed");
+    expect(readSelfTest()?.failedAt).toBe("2027-01-01T00:00:05.000Z");
+    expect(proxyAllowedNow()).toBe(false);
+    expect(runState(run).proxyCap).toBe("failed");
+  }, 15_000);
+
+  it("re-merges timestamps cleanly: newer failure beats older pass, older failure never beats newer pass", async () => {
+    const { mergeProxyUpdate } = await import("./gate");
+    const base = { platform: "linux", appVersion: "1.0.0", userAgent: "ua", runtime: "wry", mode: "sealed" as const };
+    const passAt = { ...base, passedAt: "2027-01-01T00:00:10.000Z", proxy: "sealed" as const };
+    expect(mergeProxyUpdate(passAt, { ...base, passedAt: null, proxy: "failed", at: "2027-01-01T00:00:05.000Z" })).toBeNull();
+    expect(mergeProxyUpdate(passAt, { ...base, passedAt: null, proxy: "failed", at: "2027-01-01T00:00:10.000Z" })).toEqual({
+      ...passAt,
+      proxy: "failed",
+      failedAt: "2027-01-01T00:00:10.000Z",
+    });
+    const failedAt = { ...base, passedAt: "2027-01-01T00:00:10.000Z", proxy: "failed" as const, failedAt: "2027-01-01T00:00:20.000Z" };
+    expect(mergeProxyUpdate(failedAt, { ...base, passedAt: "2027-01-01T00:00:10.000Z", proxy: "sealed", at: "2027-01-01T00:00:30.000Z" })).toBeNull();
+    expect(mergeProxyUpdate(failedAt, { ...base, passedAt: null, proxy: "failed", at: "2027-01-01T00:00:15.000Z" })).toBeNull();
+  });
+
+  it("re-probes a stored pass with no proxy field when a sandbox origin answers, keeping the srcdoc gate open (Claude N5)", async () => {
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    localStorage.setItem("parachute.applets.selftest.v1", JSON.stringify({
+      platform: (await import("./gate")).platformName(navigator.userAgent),
+      passedAt: "2026-12-01T00:00:00.000Z",
+      appVersion: "test-version",
+      userAgent: navigator.userAgent,
+      mode: "sealed",
+      runtime: "test-runtime",
+    }));
+    const { run } = await start();
+    const { proxyAllowedNow, readSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    // Srcdoc gate stays open immediately while only the proxy lane probes.
+    expect(run.gateNow()).toBe("sealed");
+    expect(runState(run).running).toBe(false);
+    expect(proxyAllowedNow()).toBe(false);
+    await act(async () => { await Promise.resolve(); });
+    expect(proxyMounts).toBeGreaterThan(0);
+    await passProxy();
+    expect(readSelfTest()?.proxy).toBe("sealed");
+    expect(proxyAllowedNow()).toBe(true);
+
+    // Next launch now has `proxy: "sealed"` stored, so it does NOT re-probe.
+    cleanup();
+    const mountsBefore = proxyMounts;
+    const second = await start();
+    await act(async () => { await second.run.whenGateKnown(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(proxyMounts).toBe(mountsBefore);
+    expect((await import("./gate")).proxyAllowedNow()).toBe(true);
+
+    // Without a sandbox origin (web build), a missing proxy field does NOT trigger a probe.
+    cleanup();
+    localStorage.setItem("parachute.applets.selftest.v1", JSON.stringify({
+      platform: (await import("./gate")).platformName(navigator.userAgent),
+      passedAt: "2026-12-01T00:00:00.000Z",
+      appVersion: "test-version",
+      userAgent: navigator.userAgent,
+      mode: "sealed",
+      runtime: "test-runtime",
+    }));
+    inShell(false);
+    shell.discover = () => Promise.resolve(null);
+    const webMountsBefore = proxyMounts;
+    const web = await start();
+    await act(async () => { await web.run.whenGateKnown(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(proxyMounts).toBe(webMountsBefore);
+    expect(runState(web.run).proxyRunning).toBe(false);
+  }, 15_000);
+
+  it("leaves a missing proxy field unset if the proxy becomes unreachable during the proxy-only re-probe", async () => {
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    hangProxy = true;
+    localStorage.setItem("parachute.applets.selftest.v1", JSON.stringify({
+      platform: (await import("./gate")).platformName(navigator.userAgent),
+      passedAt: "2026-12-01T00:00:00.000Z",
+      appVersion: "test-version",
+      userAgent: navigator.userAgent,
+      mode: "sealed",
+      runtime: "test-runtime",
+    }));
+    const { run } = await start();
+    const transport = await import("../sandboxTransport");
+    const gate = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(runState(run).proxyRunning).toBe(true);
+    // Simulate ProbeFrame marking the proxy unreachable on this launch.
+    act(() => { transport.proxyUnreachable(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(runState(run).proxyRunning).toBe(false);
+    expect(gate.readSelfTest()?.proxy).toBeUndefined();
+    expect(run.gateNow()).toBe("sealed");
+  }, 15_000);
+
+  it("keeps Settings showing proxy failure when a host calls recordProxyFailure after a passing proxy self-test", async () => {
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    const { run } = await start();
+    const { recordProxyFailure } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    await passProxy();
+    expect(runState(run).proxyLast?.mode).toBe("sealed");
+
+    act(() => { recordProxyFailure(); });
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("The separate applet frame failed its self-test, so applets use the previous frame and stay on.")).toBeTruthy();
+  }, 15_000);
 });

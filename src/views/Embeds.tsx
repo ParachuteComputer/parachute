@@ -8,7 +8,7 @@ import { Glyph } from "../ui/Glyph";
 import { NO_DEVICES } from "../applet/frame";
 import { Link, useNavigate } from "react-router";
 import type { Note } from "@openparachute/surface-client";
-import { PAGE_STOPPED_MESSAGE, useHostProxyOrigin, useSealedFrame } from "../applet/frame";
+import { PAGE_STOPPED_MESSAGE, useHostProxyOrigin, useProxyHandshakeTimeout, useSealedFrame } from "../applet/frame";
 import { holdPage, pageHeld, releaseFromPage } from "../applet/violations";
 import { buildSrcdoc } from "../applet/srcdoc";
 import { buildKitSource } from "../applet/kits";
@@ -408,15 +408,17 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
 
 function EmbedIframe({ html, name, router, grant, ready, height, props, onPageStopped, frameEl }: { html: string; name: string; router: ReturnType<typeof createRouter>; grant: ReturnType<typeof resolvedOf>; ready: unknown; height: number; props: Record<string, unknown>; onPageStopped: () => void;
   /** where the frame's element is told, for what counts as a tap in it (app.open) */ frameEl: React.MutableRefObject<HTMLIFrameElement | null> }) {
-  const via = useHostProxyOrigin();
+  const { via, fallback } = useHostProxyOrigin();
   const tokens = () => embedTokens(tokensNow() as unknown as Record<string, string>, effectiveThemeNow().accent);
   const srcDoc = useMemo(() => buildSrcdoc(html, { kitSource: KIT, headExtra: frameHead(cssOf(tokens() as never), { page: false, fonts: false }) }), [html]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { frame, stopped, onLoad, srcDoc: live, src } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, tokens, via, onSession: (s) => { session.current = s; } });
+  const { frame, stopped, onLoad, srcDoc: live, src, answered } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, tokens, via: via ?? null, onSession: (s) => { session.current = s; } });
+  useProxyHandshakeTimeout(via, answered, stopped, fallback);
   const session = useRef<{ sendEvent(e: string, d: unknown): void } | null>(null);
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; frameEl.current = el; }, [frame, frameEl]);
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; return; } session.current?.sendEvent("props", props); }, [JSON.stringify(props)]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (stopped === "unnamed") onPageStopped(); }, [stopped]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (via === undefined) return null;
   if (stopped === "unnamed") return <p className="embed-said error" role="alert">{PAGE_STOPPED_MESSAGE}</p>;
   if (stopped) return <p className="embed-said error" role="alert">«{name}» tried to leave its sealed frame and was stopped.</p>;
   return <iframe key={via ?? "srcdoc"} ref={ref} className="embed-frame" title={name} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={live} onLoad={onLoad} style={{ height }} />;

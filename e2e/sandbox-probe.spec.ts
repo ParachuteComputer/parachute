@@ -72,16 +72,17 @@ async function shellServer(upstream: string, frameSrc: string | null) {
 }
 
 /** A first start with a vault, on the page `shell` serves: nothing leaves this machine. */
-async function firstStart(page: Page, shell: string, proxy: string | null, stripCsp = false, path = "/") {
+async function firstStart(page: Page, shell: string, proxy: string | null, stripCsp = false, path = "/", theme?: Record<string, unknown>) {
   await page.context().route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (r) => r.abort());
-  await page.addInitScript(({ vault, proxy, stripCsp }) => {
+  await page.addInitScript(({ vault, proxy, stripCsp, theme }) => {
     if (window.top !== window) return;
     (window as unknown as { __appletTest: unknown }).__appletTest = { ...(proxy ? { sandboxOrigin: proxy } : {}), stripCsp };
     if (sessionStorage.getItem("seeded")) return;
     sessionStorage.setItem("seeded", "1");
     localStorage.clear();
     localStorage.setItem("parachute.vaults.v1", JSON.stringify([vault]));
-  }, { vault: VAULT, proxy, stripCsp });
+    if (theme) localStorage.setItem("parachute.theme.v1", JSON.stringify({ vault: vault.key, theme, noteId: "t1" }));
+  }, { vault: VAULT, proxy, stripCsp, theme });
   expect((await page.goto(`${shell}${path}`))?.status()).toBe(200);
 }
 
@@ -245,8 +246,15 @@ test("an applet document without its own policy leaves the gate closed, though t
 
 test("an applet and an embed load through the proxy once it passes, and a proxied applet violation stops it", async ({ page }) => {
   const { proxy, shell } = await both();
-  await firstStart(page, shell.origin, proxy.origin);
-  await mountFakeHub(page);
+  // Dark app theme while OS prefers light: the hardest case for iframe color-scheme transparency (Claude N4).
+  await page.emulateMedia({ colorScheme: "light" });
+  const darkThemeNote: FakeNote = {
+    id: "T-dark", path: "Parachute/Theme", extension: "md", content: "", tags: ["parachute-theme"],
+    metadata: { theme: { scheme: "dark" } },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+  };
+  await firstStart(page, shell.origin, proxy.origin, false, "/", { scheme: "dark" });
+  await mountFakeHub(page, [...fakeNotes(), darkThemeNote]);
   const r = await run(page);
   expect(r.kept?.mode).toMatch(PASS);
   expect(r.kept?.proxy).toBe(r.kept?.mode);
@@ -271,6 +279,40 @@ test("an applet and an embed load through the proxy once it passes, and a proxie
   await expect(embedFrame).toHaveAttribute("src", src);
   expect(await embedFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
   await expect(page.frameLocator('iframe.embed-frame[title="Stats"]').frameLocator("#inner").getByText("EMBED_OK")).toBeVisible({ timeout: 15_000 });
+
+  // Verify the proxied embed background stays transparent to the shell's dark ground (not an opaque light or #121212 box).
+  expect(await page.evaluate(() => document.documentElement.style.colorScheme)).toBe("dark");
+  const innerBg = await page.frameLocator('iframe.embed-frame[title="Stats"]').frameLocator("#inner").locator("body").evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(innerBg).toBe("rgba(0, 0, 0, 0)");
+  const shellBg = await embedFrame.evaluate((el) => {
+    let cur: HTMLElement | null = el.parentElement;
+    while (cur) {
+      const bg = getComputedStyle(cur).backgroundColor;
+      const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (m && (m[4] === undefined || Number(m[4]) > 0)) return [Number(m[1]), Number(m[2]), Number(m[3])];
+      cur = cur.parentElement;
+    }
+    return null;
+  });
+  expect(shellBg).not.toBeNull();
+  const box = (await embedFrame.boundingBox())!;
+  const png = await page.screenshot();
+  const sample = await page.evaluate(async ({ b64, x, y }) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const cv = document.createElement("canvas");
+    cv.width = img.width;
+    cv.height = img.height;
+    const ctx = cv.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    const sx = img.width / window.innerWidth;
+    const sy = img.height / window.innerHeight;
+    return Array.from(ctx.getImageData(Math.round(x * sx), Math.round(y * sy), 1, 1).data).slice(0, 3);
+  }, { b64: png.toString("base64"), x: box.x + box.width - 20, y: box.y + box.height / 2 });
+  expect(sample).toEqual(shellBg);
+  expect(sample).not.toEqual([18, 18, 18]);
+  expect(sample).not.toEqual([255, 255, 255]);
 
   await page.goto(`${shell.origin}${appletPath("A-escape")}`);
   await allowCard(page);

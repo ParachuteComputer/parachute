@@ -227,9 +227,10 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const [, setN] = useState(0);
   const failed = run.last?.checks.filter((c) => !c.ok) ?? [];
   const stored = parseSelfTest(readSelfTestRaw());
-  const storedProxyBad = !run.proxyLast && !run.running && (mode === "sealed" || mode === "approved-code") && (run.proxyCap === "failed" || (stored?.proxy !== undefined && !proxyPassedFor(mode, stored.proxy)));
-  const proxyBad = proxySelfTestFailed(run.last, run.proxyLast) || storedProxyBad;
-  const proxyFailed = proxyFailedChecks(run.last, run.proxyLast);
+  const mainMode = run.last ?? (mode !== "closed" ? { mode } : null);
+  const storedProxyBad = !run.running && (mode === "sealed" || mode === "approved-code") && (run.proxyCap === "failed" || (!run.proxyLast && stored?.proxy !== undefined && !proxyPassedFor(mode, stored.proxy)));
+  const proxyBad = proxySelfTestFailed(mainMode, run.proxyLast) || storedProxyBad;
+  const proxyFailed = proxyFailedChecks(mainMode, run.proxyLast);
   const staysOn = mode === "sealed" || mode === "approved-code";
   const noUa = !currentUserAgent();
   // the shell didn't say its version or webview: no run can start here, so none is offered
