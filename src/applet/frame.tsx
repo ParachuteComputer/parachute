@@ -307,6 +307,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     onBeforeSend: () => { session.current?.close(); },
   });
   const { docToken, resetProxy, liveProxy, armSession, disarmSession, onProxyLoad, readMessage, postTo, deliverDoc, sendScheme, armed, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = proxy;
+  const loadedEl = useRef<HTMLIFrameElement | null>(null);
   const sheetRef = useRef(!!opts.sheet);
   useLayoutEffect(() => { sheetRef.current = !!opts.sheet; }, [opts.sheet]);
   // the Look's own faces the document was made with, and those sent to it since beyond them ("" while they are the
@@ -328,16 +329,17 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   // before the frame is painted with it: a sheet that hangs its first layout is marked already
   useLayoutEffect(() => (sheetShown ? sheetFrameShown() : undefined), [sheetShown]);
 
-  /** A document loaded (`key`: the srcdoc, or its token through the proxy): ready, or a second load (a navigation). */
-  const docLoaded = useCallback((key: string) => {
+  /** A document loaded (`key`: the srcdoc, or its token through the proxy): ready, or a second load (a navigation).
+   *  `sameElement`: this srcdoc iframe had loaded before (one drawn afresh for the same document hadn't). */
+  const docLoaded = useCallback((key: string, sameElement = false) => {
     // a second load of the same document is a navigation (stopped by the host CSP): say which frame it was. (Through the
     // proxy the violation is this frame's own already, and naming it here could clear a srcdoc frame that navigated.)
     if (loaded.current === key) {
       if (via) return;
       loadedAgain(id.current);
       // on a web build told of a sandbox origin the page's policy lets a frame go there, and says nothing: stopped for that
-      // here (one refused is this frame's too, and judged the same a moment later)
-      if (stopOnViolation && webSandboxOrigin()) { session.current?.close(); setStopped("named"); }
+      // here, once it has gone. Best effort: one that goes before its first load ends isn't seen (docs/HOSTING.md)
+      if (sameElement && stopOnViolation && webSandboxOrigin()) { session.current?.close(); setStopped("named"); }
       return;
     }
     loaded.current = key;
@@ -447,7 +449,9 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     // through the proxy this is its page (the document's own loads come as messages)
     if (via) { onProxyLoad(el); return; }
     if (el.getAttribute("srcdoc") !== srcDoc) return;
-    docLoaded(srcDoc);
+    const same = loadedEl.current === el;
+    loadedEl.current = el;
+    docLoaded(srcDoc, same);
   }, [via, srcDoc, onProxyLoad, docLoaded]);
   /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */
   const fromFrame = useCallback((e: MessageEvent): { data: unknown } | null => {

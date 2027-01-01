@@ -87,8 +87,9 @@ Deploy the origin first, then the build that names it.
 
    No `X-Frame-Options`: the app's page must be able to frame it. `sandboxHeaders` (`src/applet/sandboxOrigin.ts`) gives
    the same headers. **Keep no request logs there, or drop their query strings:** until the
-   self-test passes on a page (about ten seconds) and wherever the proxy falls back, frames are srcdoc, and an applet in one
-   can go to this origin with what it read in the address. It is stopped then, but the request has been sent.
+   self-test passes on a page (about ten seconds) and wherever the proxy falls back, frames are srcdoc, and the code in one
+   can go to this origin with what it read in the address. The app stops an applet it sees do that, but not every one,
+   and only after the request is sent.
 4. **Build with it**: `PARACHUTE_SANDBOX_ORIGIN=https://<the sandbox origin> npm run build` (the origin alone, no path; the build
    stops on anything else). `dist/hosted.json` then has it as `sandbox`, and in the `csp`'s `frame-src`. A host that
    checks the policy must be told to accept that.

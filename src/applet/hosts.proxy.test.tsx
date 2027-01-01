@@ -33,6 +33,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string) => (cmd === "sandbox_origin" ? Promise.resolve(shell.origin) : Promise.resolve(null))),
 }));
 
+const GRANT = {};
 const PROXY = "http://127.0.0.1:43210";
 const OUT = "http://127.0.0.1:59999";
 const VERSION = "1.0.0-test";
@@ -189,6 +190,25 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     act(() => { frame.dispatchEvent(new Event("load")); });
     act(() => { frame.dispatchEvent(new Event("load")); });
     expect(view.queryByRole("alert")?.textContent ?? null).toBe(stops ? view.STOPPED_MESSAGE : null);
+  });
+
+  it("a srcdoc applet drawn afresh after it was stopped isn't stopped again for its first load", async () => {
+    vi.stubGlobal("__SANDBOX_ORIGIN__", "https://frames.example");
+    await seedPass("sealed");
+    const { default: AppletFrame } = await import("./frame");
+    const draw = (router: ReturnType<typeof createRouter>) => <AppletFrame html="<p>again</p>" title="Demo" router={router} grant={GRANT} ready={{}} />;
+    const view = render(draw(createRouter([])));
+    const drawn = () => waitFor(() => { const f = view.container.querySelector("iframe.applet-frame"); expect(f?.getAttribute("srcdoc")).toBeTruthy(); return f!; });
+    const first = await drawn();
+    act(() => { first.dispatchEvent(new Event("load")); });
+    act(() => { first.dispatchEvent(new Event("load")); });
+    expect(view.getByRole("alert")).toBeTruthy();
+    view.rerender(draw(createRouter([])));
+    const second = await drawn();
+    // (jsdom fires its first load itself)
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    expect(second).not.toBe(first);
+    expect(view.queryByRole("alert")).toBeNull();
   });
 
   it("a page whose policy refuses the sandbox origin stops no srcdoc applet for it", async () => {
