@@ -14,7 +14,9 @@ import { inShell } from "../vault/oauth";
 const SHELL_ORIGIN = /^(?:https?:\/\/[^/\s?#@]+|tauri:\/\/localhost)$/;
 /** What the shell's server is at (sandbox_server.rs binds 127.0.0.1 only). */
 const LOOPBACK = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/;
-/** How long the proxy may take to acknowledge a frame load before falling back to srcdoc. */
+/** How long the self-test probe waits for the proxy to answer before treating it as unreachable (or failing the stage),
+ *  and how long a real host waits for `sandbox_origin` discovery before falling back to srcdoc. Real hosts use
+ *  `HOST_PROXY_TIMEOUT_MS` (`frame.tsx`) for the `px:ack` handshake timeout. */
 export const PROXY_ANSWER_MS = 5_000;
 /** Color schemes accepted by sandbox.js for matching embed transparency across light/dark themes. */
 export type ProxyScheme = "light" | "dark";

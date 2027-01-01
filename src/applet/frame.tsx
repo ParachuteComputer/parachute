@@ -68,6 +68,13 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const proxySession = useRef<{ el: HTMLIFrameElement; src: string; token: string; doc: string | null; docToken: string | null; sent: boolean } | null>(null);
   const [docToken, setDocToken] = useState<string | null>(null);
   const [proxyAttempt, setProxyAttempt] = useState(0);
+  // Tracks whether the current proxy navigation has already fired its initial `load`: the first `load` keeps the
+  // deadline armed when `src` was set, while any subsequent `load` starts a new session and re-arms the timer.
+  const attemptLoadedRef = useRef(false);
+  const startAttempt = useCallback((loaded: boolean) => {
+    attemptLoadedRef.current = loaded;
+    setProxyAttempt((n) => n + 1);
+  }, []);
   // Updated synchronously in the message listener and session lifecycle helpers so the handshake timeout never relies on React state or effect cleanup timing.
   const sessionTokenRef = useRef<string | null>(null);
   const ackedTokenRef = useRef<string | null>(null);
@@ -126,6 +133,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     if (!prev) return;
     if (prev.via !== via) {
       reconnectPending.current = false;
+      attemptLoadedRef.current = false;
       resetProxy();
       return;
     }
@@ -139,7 +147,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         resetProxy();
         if (matches) {
           s.el.src = expected;
-          setProxyAttempt((n) => n + 1);
+          startAttempt(false);
         }
       } else if (s && !matches) {
         resetProxy();
@@ -153,7 +161,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         setAnswered(false);
       }
     }
-  }, [via, srcDoc, resetProxy]);
+  }, [via, srcDoc, resetProxy, startAttempt]);
   useLayoutEffect(() => {
     mounted.current = true;
     if (reconnectPending.current) {
@@ -161,7 +169,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       const v = prevProxyInputs.current?.via;
       if (v) {
         resetProxy();
-        if (frame.current) frame.current.src = proxySrc(v);
+        if (frame.current) {
+          frame.current.src = proxySrc(v);
+          startAttempt(false);
+        }
       }
     }
     return () => {
@@ -171,7 +182,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         resetProxy();
       }
     };
-  }, [resetProxy]);
+  }, [resetProxy, startAttempt]);
   const sheetRef = useRef(!!opts.sheet);
   useLayoutEffect(() => { sheetRef.current = !!opts.sheet; }, [opts.sheet]);
   // the Look's own faces the document was made with, and those sent to it since beyond them ("" while they are the
@@ -338,6 +349,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         resetProxy();
         return;
       }
+      const isReload = attemptLoadedRef.current;
+      attemptLoadedRef.current = true;
       session.current?.close();
       loaded.current = null;
       sessionTokenRef.current = null;
@@ -345,12 +358,13 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       setDocToken(null);
       setAnswered(false);
       proxySession.current = { el, src: expected, token: `${id.current}.${++sends.current}`, doc: null, docToken: null, sent: false };
+      if (isReload) startAttempt(true);
       sendDoc(srcDoc);
       return;
     }
     if (el.getAttribute("srcdoc") !== srcDoc) return;
     docLoaded(srcDoc);
-  }, [via, srcDoc, sendDoc, docLoaded, resetProxy]);
+  }, [via, srcDoc, sendDoc, docLoaded, resetProxy, startAttempt]);
   /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */
   const fromFrame = useCallback((e: MessageEvent): { data: unknown } | null => {
     if (via) {
@@ -365,7 +379,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     /** Through the proxy: it has answered (its page runs, and took a document). */ answered,
     /** Through the proxy: live session token ref updated synchronously with rotation/reset. */ sessionTokenRef,
     /** Through the proxy: latest token acknowledged by sandbox.js via `px:ack` (updated synchronously before applet code runs). */ ackedTokenRef,
-    /** Through the proxy: increments when a replacement document triggers a fresh proxy navigation. */ proxyAttempt };
+    /** Through the proxy: increments when a replacement document triggers a fresh proxy navigation or a subsequent proxy load starts a new session. */ proxyAttempt };
 }
 
 /** Pick the sandbox proxy transport once per host mount (`AppletFrame`, `EmbedIframe`). Returns `undefined` briefly
@@ -400,7 +414,8 @@ export const HOST_PROXY_TIMEOUT_MS = 8_000;
 
 /** Local per-mount handshake timeout for `AppletFrame` and `EmbedIframe`: armed once per mount attempt when the proxy
  *  `src` is set (never waiting for `load` or a session token, so a stalled navigation is covered too), and re-armed
- *  only when a replacement document triggers a proxy reload (`reloadKey`). Measures only `sandbox.js`'s `px:ack` for
+ *  when a replacement document triggers a proxy reload or a subsequent proxy `load` starts a new session (`reloadKey`;
+ *  the first `load` of a navigation keeps the initial deadline). Measures only `sandbox.js`'s `px:ack` for
  *  the active session token. Cleanup (Suspense hide, unmount, stop, or reload) clears both timers and advances the
  *  attempt counter so a stale callback does nothing. Yields with a plain `setTimeout(0)` before judging so an
  *  already-queued `px:ack` can run first. On timeout, switches only this mount to `srcdoc`; it never calls

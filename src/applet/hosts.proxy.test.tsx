@@ -10,7 +10,7 @@
 //   synchronously to a ref, yield with a plain `setTimeout(0)` before judging, clear timers synchronously on Suspense
 //   hide/unmount/reload, and switch only that mount to srcdoc. A host timeout never calls `proxyUnreachable()` or sets
 //   a window-wide proxy verdict (a late `px:ack` leaves the window verdict untouched).
-// - Replacing a proxied document after `px:load` was sent re-arms the handshake timer for the reload.
+// - Replacing a proxied document after `px:load` was sent, or a subsequent proxy `load` starting a new session, re-arms the handshake timer.
 // - Hosts pass the shell's light/dark scheme on `px:load` and update it via `px:scheme` on theme changes.
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -535,6 +535,89 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     expect(frame.hasAttribute("srcdoc")).toBe(false);
     const { proxyAllowedNow } = await import("./selftest/gate");
     expect(proxyAllowedNow()).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("re-arms the handshake timer when a second proxy load arrives after the first timer expired and falls back if unacked", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed", { passedAt: "2026-12-01T00:00:00.000Z" });
+    const { HOST_PROXY_TIMEOUT_MS } = await import("./frame");
+    const { sandboxOrigin } = await import("./sandboxTransport");
+    await sandboxOrigin();
+    const view = await loadAppletFrame();
+    const frame = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    const seen = recordPosts(frame.contentWindow!);
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const tok1 = lastLoad(seen)!.token!;
+    await from(frame.contentWindow!, { px: "ack", token: tok1 });
+
+    // Let the first session's 8 s timer expire harmlessly while the healthy proxy stays mounted.
+    await act(async () => { vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS + 1_000); });
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+
+    // A later load of the same iframe starts a new session that never acknowledges (a stale tok1 ack is ignored).
+    seen.length = 0;
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const tok2 = lastLoad(seen)!.token!;
+    expect(tok2).not.toBe(tok1);
+    await from(frame.contentWindow!, { px: "ack", token: tok1 });
+
+    vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS - 1);
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+
+    vi.advanceTimersByTime(1);
+    await act(async () => { vi.runOnlyPendingTimers(); });
+    const fallback = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    expect(fallback.getAttribute("src")).toBeNull();
+    expect(fallback.getAttribute("srcdoc")).toContain("<p>applet body</p>");
+    const { SELFTEST_KEY, proxyAllowedNow } = await import("./selftest/gate");
+    const raw = JSON.parse(localStorage.getItem(SELFTEST_KEY)!) as Record<string, unknown>;
+    expect(raw.proxy).toBeUndefined();
+    expect(raw.failedAt).toBeUndefined();
+    expect(proxyAllowedNow()).toBe(true);
+    expect(await sandboxOrigin()).toBe(PROXY);
+    expect(warn).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("gives a full fresh timer when a second proxy load arrives just before the original deadline", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { HOST_PROXY_TIMEOUT_MS } = await import("./frame");
+    const { sandboxOrigin } = await import("./sandboxTransport");
+    await sandboxOrigin();
+    const view = await loadAppletFrame();
+    const frame = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    const seen = recordPosts(frame.contentWindow!);
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const tok1 = lastLoad(seen)!.token!;
+    await from(frame.contentWindow!, { px: "ack", token: tok1 });
+
+    // Reload just before the original 8 s deadline.
+    vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS - 100);
+    seen.length = 0;
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const tok2 = lastLoad(seen)!.token!;
+    expect(tok2).not.toBe(tok1);
+
+    // Past the original deadline (8.1 s after mount), the new session still has time left and stays on proxy.
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+
+    // A healthy px:ack for tok2 keeps the host on proxy; stale tok1 ack was not needed.
+    await from(frame.contentWindow!, { px: "ack", token: tok2 });
+    await act(async () => { vi.advanceTimersByTime(HOST_PROXY_TIMEOUT_MS + 100); });
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
     vi.useRealTimers();
   });
 
