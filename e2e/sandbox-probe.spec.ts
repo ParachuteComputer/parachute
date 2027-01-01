@@ -163,7 +163,7 @@ export default function Frame() {
     var img = new Image();
     img.src = "https://escape.invalid/x.png";
     var audio = document.createElement("audio");
-    audio.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+    audio.src = "data:audio/wav;base64,AA==";
     document.body.appendChild(audio);
     Promise.all([fetchP, new Promise(function (r) { setTimeout(r, 350); })]).then(function () {
       document.removeEventListener("securitypolicyviolation", onV, true);
@@ -506,14 +506,16 @@ test("FrameHost and BarHost load through the proxy once it passes, enforce FRAME
   await barInner.locator("#bar-escape").click();
   await expect(barEl).toHaveCount(0, { timeout: 15_000 });
   await expect(page.locator("nav.home-bar")).not.toHaveClass(/home-bar-slotted/);
-  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("parachute.frames.v1")))!).barFailed?.why).toBe("it tried to leave its sealed frame");
+  const afterBar = JSON.parse((await page.evaluate(() => localStorage.getItem("parachute.frames.v1")))!) as { barFailed?: { why?: string } };
+  expect(afterBar.barFailed?.why, JSON.stringify(afterBar)).toBe("it tried to leave its sealed frame");
 
   // FrameHost escape triggers a proxy frame-src violation, persists the failure, and falls back to the built-in frame (also proxied).
   await frameInner.locator("#frame-escape").click();
   await expect(page.locator('iframe.app-frame[data-frame="built-in"]')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('iframe.app-frame[data-frame="built-in"]')).toHaveAttribute("src", src);
   expect(await page.locator('iframe.app-frame[data-frame="built-in"]').evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
-  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("parachute.frames.v1")))!).failed?.why).toBe("it tried to leave its sealed frame");
+  const afterFrame = JSON.parse((await page.evaluate(() => localStorage.getItem("parachute.frames.v1")))!) as { failed?: { why?: string } };
+  expect(afterFrame.failed?.why, JSON.stringify(afterFrame)).toBe("it tried to leave its sealed frame");
   // Vault frame, Bar, and replacement built-in frame each loaded sandbox.html once.
   expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore + 3);
 });

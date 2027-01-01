@@ -131,13 +131,13 @@ export default function FrameHost({ js, imports = [], from, onFailed, shown: vis
   };
 
   // a frame from a vault that never starts (or never listens) gives way to the built-in one; armed per transport mount
-  // so a local proxy timeout falling back to srcdoc gets a fresh deadline
+  // and proxy session/reload so a local srcdoc fallback or an outer sandbox.html reload gets a fresh deadline
   useEffect(() => {
     if (via === undefined || stopped || from !== "vault") return;
     heard.current = false;
     const watchdog = window.setTimeout(() => { if (!heard.current) failedRef.current("it didn't start in time", false); }, WATCHDOG_MS);
     return () => { window.clearTimeout(watchdog); };
-  }, [via, from, doc, stopped]);
+  }, [via, from, doc, stopped, activeToken, proxy.proxyAttempt]);
 
   useEffect(() => {
     if (via === undefined || stopped) { hostRef.current = null; return; }
@@ -246,7 +246,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
   const armRef = useRef<() => void>(() => {});
   const failRef = useRef<(why: string, persist: boolean) => void>((why, persist) => failedRef.current(why, persist));
   const loadedTokenRef = useRef<string | null>(null);
-  const loads = useRef(0);
+  const loadedSrcDocRef = useRef<{ el: HTMLIFrameElement; doc: string } | null>(null);
 
   // on screen with the stylesheet: BarHost embeds sheetCssNow(), so a kept sheet's first session is marked while it shows
   useLayoutEffect(() => (via !== undefined && !stopped ? sheetFrameShown() : undefined), [via, stopped]);
@@ -270,11 +270,21 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
     hostRef.current.event("bar", stateRef.current);
   };
 
-  // armed per transport mount so a local proxy timeout falling back to srcdoc gets a fresh deadline
+  // on screen in the foreground: marked as the frame's screens are, so a Bar that hangs the app asks again at the next start
+  useEffect(() => {
+    if (via === undefined || stopped) return;
+    const seen = () => { if (document.visibilityState === "hidden") frameHidden(hash, "bar"); else frameShown(hash, "bar"); };
+    const left = () => frameHidden(hash, "bar");
+    document.addEventListener("visibilitychange", seen);
+    addEventListener("pagehide", left);
+    seen();
+    return () => { document.removeEventListener("visibilitychange", seen); removeEventListener("pagehide", left); frameHidden(hash, "bar"); };
+  }, [via, hash, stopped]);
+
+  // armed per transport mount and proxy session/reload so a local srcdoc fallback or an outer sandbox.html reload gets a fresh deadline
   useEffect(() => {
     if (via === undefined || stopped) return;
     heard.current = false;
-    loads.current = 0;
     let done = false;
     // armed for its first word, and again at each beat; held while the app is in the background (timers are slowed there)
     let timer = 0;
@@ -282,14 +292,11 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
     const arm = () => { window.clearTimeout(timer); if (!done && document.visibilityState !== "hidden") timer = window.setTimeout(() => fail(heard.current ? "it went silent" : "it didn't start in time", false), WATCHDOG_MS); };
     armRef.current = arm;
     failRef.current = fail;
-    // on screen in the foreground: marked as the frame's screens are, so a Bar that hangs the app asks again at the next start
-    const seen = () => { if (document.visibilityState === "hidden") { frameHidden(hash, "bar"); window.clearTimeout(timer); } else { frameShown(hash, "bar"); arm(); } };
-    const left = () => frameHidden(hash, "bar");
+    const seen = () => { if (document.visibilityState === "hidden") window.clearTimeout(timer); else arm(); };
     document.addEventListener("visibilitychange", seen);
-    addEventListener("pagehide", left);
     seen();
-    return () => { done = true; window.clearTimeout(timer); armRef.current = () => {}; failRef.current = (why, persist) => failedRef.current(why, persist); document.removeEventListener("visibilitychange", seen); removeEventListener("pagehide", left); frameHidden(hash, "bar"); };
-  }, [via, hash, doc, stopped]);
+    return () => { done = true; window.clearTimeout(timer); armRef.current = () => {}; failRef.current = (why, persist) => failedRef.current(why, persist); document.removeEventListener("visibilitychange", seen); };
+  }, [via, hash, doc, stopped, activeToken, proxy.proxyAttempt]);
 
   useEffect(() => {
     if (via === undefined || stopped) { hostRef.current = null; return; }
@@ -348,13 +355,19 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
   const said = JSON.stringify(state);
   useEffect(tell, [location.key, location.pathname, location.search, said]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // a srcdoc iframe loads once; a second load is its page gone (it navigated itself away): the app's own bar, now, for
-  // this session. Through the proxy the outer load is sandbox.html's (the bar document's own loads arrive as px:load above).
+  // a srcdoc iframe loads once per (element, doc); a second load is its page gone (it navigated itself away): the app's
+  // own bar, now, for this session. Recorded without resetting in a passive effect so a synchronous WebKit load on mount
+  // is never erased. Through the proxy the outer load is sandbox.html's (the bar document's own loads arrive as px:load above).
   const onLoad = useCallback((e: SyntheticEvent<HTMLIFrameElement>) => {
-    if (via) { proxy.onProxyLoad(e.currentTarget); return; }
-    loads.current++;
-    if (loads.current > 1) failRef.current("it left its page", false);
-  }, [via, proxy.onProxyLoad]);
+    const el = e.currentTarget;
+    if (via) { proxy.onProxyLoad(el); return; }
+    if (el.getAttribute("srcdoc") !== doc) return;
+    if (loadedSrcDocRef.current?.el === el && loadedSrcDocRef.current.doc === doc) {
+      failRef.current("it left its page", false);
+    } else {
+      loadedSrcDocRef.current = { el, doc };
+    }
+  }, [via, doc, proxy.onProxyLoad]);
 
   if (via === undefined || stopped) return null;
   const { src } = proxy;

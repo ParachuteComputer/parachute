@@ -2,6 +2,7 @@
 // Proxy routing, handshake timeout, fallback, violation stop, CSP meta, and RPC token-isolation tests for FrameHost and
 // BarHost (src/shell/FrameHost.tsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type ReactNode, useLayoutEffect } from "react";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import type { BarState } from "../bridge/protocol";
@@ -116,7 +117,7 @@ const seedVault = (): VaultRecord => saveVault({
   vault: "home",
   tokenEndpoint: "https://hub.example/oauth/token",
   clientId: "c",
-  accessToken: "secret-tok",
+  accessToken: "t",
   scope: "vault:home:read vault:home:write",
   addedAt: "2026-12-01T00:00:00Z",
 });
@@ -577,5 +578,112 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
       expect(fSeen.map((p) => p.msg)).toContainEqual({ px: "scheme", scheme: "light" });
       expect(bSeen.map((p) => p.msg)).toContainEqual({ px: "scheme", scheme: "light" });
     });
+  });
+
+  it("detects a second srcdoc load on BarHost even when the first fires synchronously during commit", async () => {
+    inShell(false);
+    const mod = await import("./FrameHost");
+    const onFailed = vi.fn();
+    let firstFired = false;
+    function SyncLoad({ children }: { children: ReactNode }) {
+      useLayoutEffect(() => {
+        const el = document.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]');
+        if (el && !firstFired) {
+          firstFired = true;
+          el.dispatchEvent(new Event("load"));
+        }
+      }, []);
+      return <>{children}</>;
+    }
+    const { container, rerender } = render(
+      <MemoryRouter initialEntries={["/"]}>
+        <SyncLoad>
+          <mod.BarHost hash="tsx:bar1" js="// bar-sync-a" imports={[]} state={BAR_STATE} onFailed={onFailed} />
+        </SyncLoad>
+      </MemoryRouter>,
+    );
+    const b = container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    expect(firstFired).toBe(true);
+    expect(b.getAttribute("src")).toBeNull();
+    expect(b.hasAttribute("srcdoc")).toBe(true);
+    expect(onFailed).not.toHaveBeenCalled();
+
+    // A later self-navigation (e.g. about:blank) triggers a second load for the same doc and stops the bar.
+    act(() => { b.dispatchEvent(new Event("load")); });
+    expect(onFailed).toHaveBeenCalledTimes(1);
+    expect(onFailed).toHaveBeenCalledWith("it left its page", false);
+
+    // Replacing js resets tracking for the new doc: its first load is allowed, its second load fails.
+    const onFailed2 = vi.fn();
+    rerender(
+      <MemoryRouter initialEntries={["/"]}>
+        <SyncLoad>
+          <mod.BarHost hash="tsx:bar2" js="// bar-sync-b" imports={[]} state={BAR_STATE} onFailed={onFailed2} />
+        </SyncLoad>
+      </MemoryRouter>,
+    );
+    const b2 = container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    act(() => { b2.dispatchEvent(new Event("load")); });
+    expect(onFailed2).not.toHaveBeenCalled();
+    act(() => { b2.dispatchEvent(new Event("load")); });
+    expect(onFailed2).toHaveBeenCalledWith("it left its page", false);
+  });
+
+  it("re-arms the FrameHost and BarHost watchdogs when the proxy page reloads with the same doc", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { WATCHDOG_MS } = await import("./FrameHost");
+    await sandboxOrigin();
+
+    // Reload shortly before 10 s: the frame must NOT time out 1 s later, and gets a full fresh 10 s deadline.
+    const fh1 = await mountFrameHost({ from: "vault" });
+    const f1 = fh1.container.querySelector<HTMLIFrameElement>("iframe.app-frame")!;
+    const { seen: f1Posts } = await proxyHandshake(f1);
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS - 1_000); });
+    expect(fh1.onFailed).not.toHaveBeenCalled();
+    act(() => { f1.dispatchEvent(new Event("load")); });
+    const f1Tok2 = lastLoad(f1Posts)!.token!;
+    await from(f1.contentWindow!, { px: "ack", token: f1Tok2 });
+    await from(f1.contentWindow!, { px: "load", token: f1Tok2 });
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(fh1.onFailed).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS - 2_000 + 10); });
+    expect(fh1.onFailed).toHaveBeenCalledWith("it didn't start in time", false);
+
+    // Reload after 10 s: a fresh deadline is still armed, so a reloaded doc that acks without hello times out.
+    const fh2 = await mountFrameHost({ from: "vault" });
+    const f2 = fh2.container.querySelector<HTMLIFrameElement>("iframe.app-frame")!;
+    const { seen: f2Posts } = await proxyHandshake(f2);
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS + 2_000); });
+    expect(fh2.onFailed).not.toHaveBeenCalled();
+    act(() => { f2.dispatchEvent(new Event("load")); });
+    const f2Tok2 = lastLoad(f2Posts)!.token!;
+    await from(f2.contentWindow!, { px: "ack", token: f2Tok2 });
+    await from(f2.contentWindow!, { px: "load", token: f2Tok2 });
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS - 100); });
+    expect(fh2.onFailed).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(fh2.onFailed).toHaveBeenCalledWith("it didn't start in time", false);
+
+    // BarHost also re-arms on outer reload after 10 s (reports "it didn't start in time", not "it went silent" or stale deadline).
+    const bh = await mountBarHost();
+    const b = bh.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { seen: bPosts, load: bLoad1 } = await proxyHandshake(b);
+    for (let i = 0; i < 6; i++) {
+      act(() => { vi.advanceTimersByTime(2_000); });
+      await from(b.contentWindow!, { px: "msg", token: bLoad1.token, data: { pf: 1, beat: 1 } });
+    }
+    act(() => { b.dispatchEvent(new Event("load")); });
+    const bTok2 = lastLoad(bPosts)!.token!;
+    await from(b.contentWindow!, { px: "ack", token: bTok2 });
+    await from(b.contentWindow!, { px: "load", token: bTok2 });
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS - 100); });
+    expect(bh.onFailed).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(bh.onFailed).toHaveBeenCalledWith("it didn't start in time", false);
+    vi.useRealTimers();
   });
 });
