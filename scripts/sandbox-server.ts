@@ -1,0 +1,29 @@
+// The sandbox proxy on a port of its own on this machine, for the web build's dev and preview servers (vite.config.ts) and
+// the tests' stand-in host (e2e/cloudDoor.ts): what src-tauri/src/sandbox_server.rs is to the app on a device. Two
+// files, GET only, on 127.0.0.1 only.
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { sandboxHeaders } from "../src/applet/sandboxOrigin";
+
+const read = (name: string) => readFileSync(join(import.meta.dirname, "..", "sandbox", name));
+const FILES: Record<string, string> = { "/sandbox.html": "sandbox.html", "/sandbox.js": "sandbox.js" };
+
+export type SandboxServer = { origin: string; seen: string[]; close(): Promise<void> };
+
+/** Serve it on `port`. `ancestors` is asked at each request: the app's page may not have its own port yet. */
+export async function startSandboxServer(port: number, ancestors: () => readonly string[]): Promise<SandboxServer> {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    const path = (req.url ?? "/").split("?")[0];
+    seen.push(`${req.method} ${path}`);
+    const file = Object.hasOwn(FILES, path) ? FILES[path] : null;
+    const answer = (status: number, body: string | Buffer, as = "", extra: Record<string, string> = {}) => { res.writeHead(status, { ...sandboxHeaders(as, ancestors()), ...extra }); res.end(body); };
+    // another name for this address (DNS rebinding) gets nothing
+    if (req.headers.host !== `127.0.0.1:${port}`) return answer(404, "not found");
+    if (req.method !== "GET") return answer(405, "method not allowed", "", { allow: "GET" });
+    return file ? answer(200, read(file), path) : answer(404, "not found");
+  });
+  await new Promise<void>((ok, no) => { server.once("error", no); server.listen(port, "127.0.0.1", ok); });
+  return { origin: `http://127.0.0.1:${port}`, seen, close: () => new Promise((ok) => { server.close(() => ok()); server.closeAllConnections(); }) };
+}

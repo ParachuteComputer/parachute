@@ -537,10 +537,10 @@ export function useProxyHandshakeTimeout(
 /**
  * Applet HTML runs in `sandbox="allow-scripts"` (never allow-same-origin, so it
  * has an opaque origin, no storage, no Tauri) under a CSP that forbids all
- * network, inside a host whose own CSP allows only `frame-src about:` (in the
- * shell also the sandbox proxy's one origin, lib.rs `start_sandbox`). On Tauri
- * when `sandbox_origin` answers and this window's in-memory proxy self-test
- * passed, it runs through the sandbox proxy (`useHostProxyOrigin`); otherwise
+ * network, inside a host whose own CSP allows only `frame-src about:` (and the
+ * sandbox proxy's one origin where there is one: lib.rs `start_sandbox`,
+ * hostedPolicy.ts `framing`). With such an origin, once this window's in-memory
+ * proxy self-test passed, it runs through the sandbox proxy (`useHostProxyOrigin`); otherwise
  * as srcdoc. Its only door is the contract session.
  */
 export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;

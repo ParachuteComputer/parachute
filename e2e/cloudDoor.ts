@@ -2,22 +2,28 @@
 // Cloud's identity worker. The built files at the root, the app's page for every address the host doesn't keep for
 // itself, the policy from dist/hosted.json on every answer, `/vault` and `/mcp` kept by the host, and
 // /.well-known/parachute-account on the page's own origin naming the hub people sign in to (as my.parachute.computer
-// names cloud.parachute.computer) with `door: "cloud"`. Used by e2e/hosted.spec.ts and e2e/fewerallows.spec.ts.
+// names cloud.parachute.computer) with `door: "cloud"`. Used by e2e/hosted.spec.ts and e2e/fewerallows.spec.ts. A build told of a
+// sandbox origin on this machine (PARACHUTE_SANDBOX_ORIGIN; hosted.json `sandbox`) gets its proxy served there too, framed by
+// this door's page alone: e2e/hostile.spec.ts.
 import { createServer, type Server } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { hubState } from "./hub";
+import { loopbackPort } from "../src/applet/sandboxOrigin";
+import { startSandboxServer } from "../scripts/sandbox-server";
 
-const DIST = join(import.meta.dirname, "..", "dist");
+const ROOT = join(import.meta.dirname, "..");
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain" };
 /** What Cloud's identity worker keeps for itself (parachute-cloud workers/identity/src/route-manifest.ts): never the app's page. */
 const KEPT = [/^\/vault(\/|$)/, /^\/mcp(\/|$)/, /^\/oauth\/(?!callback$)/, /^\/account\//, /^\/console(\/|$)/, /^\/login$/, /^\/health$/];
 
-export type CloudDoor = { origin: string; seen: string[]; slow(ms: number): void; close(): Promise<void> };
+export type CloudDoor = { origin: string; seen: string[]; slow(ms: number): void; close(): Promise<void>;
+  /** The sandbox proxy beside it, when the build names one: its origin, and what it was asked for. */ sandbox: { origin: string; seen: string[] } | null };
 
-export async function startCloudDoor(): Promise<CloudDoor> {
+export async function startCloudDoor(build = "dist"): Promise<CloudDoor> {
+  const DIST = join(ROOT, build);
   const hub = hubState();
-  const hosted = JSON.parse(readFileSync(join(DIST, "hosted.json"), "utf8")) as { csp: string; spa: string[] };
+  const hosted = JSON.parse(readFileSync(join(DIST, "hosted.json"), "utf8")) as { csp: string; spa: string[]; sandbox?: string };
   // the tests' hub is on this machine in the clear: a real host's policy takes https only. Nothing else is loosened.
   const csp = hosted.csp.replace("connect-src 'self'", `connect-src 'self' ${hub.origin} ${hub.origin.replace(/^http/, "ws")}`);
   const seen: string[] = [];
@@ -34,5 +40,8 @@ export async function startCloudDoor(): Promise<CloudDoor> {
     return send(req.method === "GET" ? 200 : 405, TYPES[".html"], readFileSync(join(DIST, "index.html")));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  return { origin: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen, slow: (ms) => { slowMs = ms; }, close: () => new Promise((r) => server.close(() => r())) };
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const port = loopbackPort(hosted.sandbox ?? null);
+  const sandbox = port === null ? null : await startSandboxServer(port, () => [origin]);
+  return { origin, seen, sandbox, slow: (ms) => { slowMs = ms; }, close: async () => { await sandbox?.close(); await new Promise<void>((r) => server.close(() => r())); } };
 }

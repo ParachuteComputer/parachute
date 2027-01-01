@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // End-to-end host tests for AppletFrame and EmbedIframe on the sandbox proxy vs srcdoc fallback:
 // - Both hosts use the proxy when sandbox_origin answers and this window's in-memory proxy self-test passed for the current gate mode.
-// - Both hosts fall back to srcdoc when on web, without a sandbox origin, when proxy hasn't passed, failed, or is weaker than srcdoc.
+// - Both hosts fall back to srcdoc without a sandbox origin (as on a web build not told of one), when proxy hasn't passed, failed, or is weaker than srcdoc.
 // - A frame-src violation from a proxied host stops that frame (named); forged/stale/bad-origin messages do not.
 // - RPC replies come only from the current session (closed or rotated sessions never answer or accept messages).
 // - Later in-memory verdict changes (or unrelated storage changes) never reload a running host or clear `stopped`; newly mounted hosts read this window's verdict.

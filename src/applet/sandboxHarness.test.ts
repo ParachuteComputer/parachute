@@ -18,17 +18,18 @@ async function loadConfig(port: string | undefined) {
 }
 
 describe("playwright.sandbox.config.ts SANDBOX_E2E_PORT validation", () => {
-  it.each([undefined, "4185", "1", "65535"])("accepts valid port %s", async (port) => {
+  it.each([undefined, "4185", "1", "65531"])("accepts valid port %s", async (port) => {
     const cfg = await loadConfig(port);
     const expected = port ?? "4185";
     expect(cfg.use?.baseURL).toBe(`http://localhost:${expected}`);
-    expect((cfg.webServer as { command: string }).command).toContain(`--port ${expected} --strictPort`);
+    expect((cfg.webServer as { command: string }[])[0].command).toContain(`--port ${expected} --strictPort`);
   });
 
   it.each([
     "",
     "0",
     "04185",
+    "65532",
     "65536",
     "99999",
     "4185;touch /tmp/pwn",

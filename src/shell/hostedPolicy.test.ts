@@ -37,4 +37,12 @@ describe("the policy a web host sends with the app's page", () => {
     expect(m.spa).not.toContain("/vault");
     expect(m.csp).toBe(csp);
   });
+  it("frames a sandbox origin only when the build was told of one, and changes nothing else", () => {
+    const told = hostedManifest(app, "https://frames.example");
+    expect(told.sandbox).toBe("https://frames.example");
+    expect(told.csp).toBe(csp.replace("frame-src about:", "frame-src about: https://frames.example"));
+    expect(hostedManifest(app)).not.toHaveProperty("sandbox");
+    // one on this machine (the tests' own host) stays too: only the shell's own sources are dropped
+    expect(hostedCsp(app, "http://127.0.0.1:4174")).toContain("frame-src about: http://127.0.0.1:4174;");
+  });
 });

@@ -2,6 +2,13 @@
 // the self-test navigation probe port (src/applet/selftest/probe.ts NAV_PROBE_URL).
 export const NAV_PROBE_PORT = 59999;
 
+/** The web builds told of a sandbox origin (playwright.sandbox.config.ts), on the ports after `base`: where the app's page
+ *  is, and the origin its proxy is served on. */
+export const webPorts = (base: number) => ({
+  preview: { app: base + 1, sandbox: `http://127.0.0.1:${base + 2}` },
+  dev: { app: base + 3, sandbox: `http://127.0.0.1:${base + 4}` },
+});
+
 export type BindableServer = {
   once(event: "error", listener: (err: Error) => void): unknown;
   listen(port: number, host: string, cb: () => void): unknown;

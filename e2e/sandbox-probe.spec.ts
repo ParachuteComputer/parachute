@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test";
-import { bindAvoidingPort } from "./sandboxPort";
+import { bindAvoidingPort, webPorts } from "./sandboxPort";
+import { sandboxHeaders } from "../src/applet/sandboxOrigin";
 
 const SANDBOX_DIR = join(import.meta.dirname, "..", "sandbox");
 const SANDBOX_HTML = readFileSync(join(SANDBOX_DIR, "sandbox.html"));
@@ -22,26 +23,17 @@ const PROBE = 'iframe[title="Applet self-test"]';
 const VAULT = { key: "https://hub.invalid home", issuer: "https://hub.invalid", vault: "home", url: "https://hub.invalid/vault/home", tokenEndpoint: "https://hub.invalid/oauth/token",
   clientId: "c", accessToken: "t", refreshToken: "r", scope: "vault:home:read vault:home:write", addedAt: "2026-12-31T00:00:00.000Z" };
 
-/** sandbox_server.rs's two pages and their headers (its `sandbox_html_csp` / `other_csp`), framed by `ancestor`. */
+/** sandbox_server.rs's two pages and their headers, framed by `ancestor`; `frameSrc` and `sandboxJs` break them on purpose. */
 async function proxyServer(ancestor: () => string, frameSrc = "about:", sandboxJs: Buffer | string = SANDBOX_JS) {
   const seen: string[] = [];
   const handler = (req: IncomingMessage, res: ServerResponse) => {
     const path = (req.url ?? "/").split("?")[0];
     seen.push(`${req.method} ${path}`);
-    const common = { "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", connection: "close" };
-    const other = `default-src 'none'; connect-src 'none'; frame-ancestors ${ancestor()}`;
-    if (req.method !== "GET") { res.writeHead(405, { ...common, allow: "GET", "content-security-policy": other }); res.end(); return; }
-    if (path === "/sandbox.html") {
-      res.writeHead(200, { ...common, "content-type": "text/html; charset=utf-8",
-        "content-security-policy": `default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src ${frameSrc}; form-action 'none'; base-uri 'none'; frame-ancestors ${ancestor()}` });
-      res.end(SANDBOX_HTML);
-    } else if (path === "/sandbox.js") {
-      res.writeHead(200, { ...common, "content-type": "text/javascript; charset=utf-8", "content-security-policy": other });
-      res.end(sandboxJs);
-    } else {
-      res.writeHead(404, { ...common, "content-security-policy": other });
-      res.end();
-    }
+    const headers: Record<string, string> = { ...sandboxHeaders(path, [ancestor()]), connection: "close" };
+    headers["content-security-policy"] = headers["content-security-policy"].replace("frame-src about:", `frame-src ${frameSrc}`);
+    const body = path === "/sandbox.html" ? SANDBOX_HTML : path === "/sandbox.js" ? sandboxJs : null;
+    res.writeHead(req.method !== "GET" ? 405 : body ? 200 : 404, headers);
+    res.end(req.method === "GET" && body ? body : undefined);
   };
   const { server, port } = await bindAvoidingPort(() => createServer(handler));
   return { origin: `http://127.0.0.1:${port}`, seen, close: () => new Promise<void>((ok) => server.close(() => ok())) };
@@ -550,4 +542,58 @@ test("when the proxy self-test fails, FrameHost and BarHost fall back to srcdoc"
   await expect(page.frameLocator('iframe.app-frame[data-frame="vault"]').getByRole("heading", { name: "FRAME_OK" })).toBeVisible({ timeout: 15_000 });
   await expect(page.frameLocator('iframe.home-bar-slot[data-frame="bar"]').locator("#bar-status")).toHaveText("BAR_OK", { timeout: 15_000 });
   expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore);
+});
+
+// The web build's own way to a proxy (docs/HOSTING.md): told of its origin when it is built, with no seam and no shell. The
+// dev and preview servers serve the proxy themselves. Not told of one: srcdoc, and a policy that frames nothing else.
+const webServers = { preview: "a built app", dev: "the dev server" } as const;
+for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told of a sandbox origin runs its applets through it, and stops one that leaves`, async ({ page, request }) => {
+  const own = webPorts(Number(new URL(upstream()).port))[kind], app = `http://localhost:${own.app}`;
+  const csp = (await request.get(`${app}/`)).headers()["content-security-policy"];
+  expect(csp).toContain(`frame-src about: ${own.sandbox}`);
+  if (kind === "preview") {
+    const hosted = await (await request.get(`${app}/hosted.json`)).json() as { sandbox?: string; csp: string };
+    expect(hosted.sandbox).toBe(own.sandbox);
+    expect(hosted.csp).toContain(`frame-src about: ${own.sandbox};`);
+  }
+  // the proxy's page is its own origin's alone, and only this app's page may frame it
+  const proxyPage = await request.get(`${own.sandbox}/sandbox.html`);
+  expect(proxyPage.headers()["content-security-policy"]).toContain(`frame-ancestors http://localhost:${own.app} http://127.0.0.1:${own.app}`);
+  expect(await (await request.get(`${app}/sandbox.html`)).text()).not.toContain("Parachute Sandbox");
+
+  await firstStart(page, app, null);
+  await mountFakeHub(page);
+  const r = await run(page), src = `${own.sandbox}/sandbox.html?shell=${encodeURIComponent(app)}`;
+  expect(r.kept?.mode).toMatch(PASS);
+  expect(r.frames.filter((f) => f.src !== null)).toEqual([{ src, srcdoc: false }]);
+
+  await spaNavigate(page, appletPath("A-host"));
+  await allowCard(page);
+  const frame = page.locator('iframe.applet-frame[title="Host"]');
+  await expect(frame).toHaveAttribute("src", src, { timeout: 15_000 });
+  expect(await frame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+  await expect(page.frameLocator('iframe.applet-frame[title="Host"]').frameLocator("#inner").getByText("HOST_OK")).toBeVisible({ timeout: 15_000 });
+
+  await spaNavigate(page, appletPath("A-escape"));
+  await allowCard(page);
+  await expect(page.getByText("This applet tried to leave its sealed frame and was stopped.")).toBeVisible({ timeout: 15_000 });
+});
+
+test("a built app not told of a sandbox origin keeps srcdoc, and its policy frames nothing else", async ({ page, request }) => {
+  const app = upstream();
+  expect((await request.get(`${app}/`)).headers()["content-security-policy"]).toMatch(/frame-src about:(;|$)/);
+  const hosted = await (await request.get(`${app}/hosted.json`)).json() as { sandbox?: string; csp: string };
+  expect(hosted).not.toHaveProperty("sandbox");
+  expect(hosted.csp).toContain("frame-src about:;");
+  await firstStart(page, app, null);
+  await mountFakeHub(page);
+  const r = await run(page);
+  expect(r.kept?.mode).toMatch(PASS);
+  expect(r.frames.every((f) => f.src === null && f.srcdoc)).toBe(true);
+  await spaNavigate(page, appletPath("A-host"));
+  await allowCard(page);
+  const frame = page.locator('iframe.applet-frame[title="Host"]');
+  await expect(frame).toBeVisible({ timeout: 15_000 });
+  expect(await frame.evaluate((el) => [el.getAttribute("src"), el.hasAttribute("srcdoc")])).toEqual([null, true]);
+  await expect(page.frameLocator('iframe.applet-frame[title="Host"]').getByText("HOST_OK")).toBeVisible({ timeout: 15_000 });
 });

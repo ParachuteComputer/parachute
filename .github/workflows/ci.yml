@@ -170,7 +170,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: The matrix
         run: npx playwright test -c playwright.bench.config.ts
-      - name: The self-test through the sandbox proxy (docs/design/APPLET-ORIGIN.md)
+      - name: Applets and the self-test through the sandbox proxy (docs/design/APPLET-ORIGIN.md)
         run: npx playwright test -c playwright.sandbox.config.ts
       - name: The CLI passes a clean applet
         run: npm run --silent bench -- applets/starter.tsx --json --no-build > "$RUNNER_TEMP/starter.json"

@@ -2,15 +2,19 @@
 // made with the test seams (VITE_APPLET_TESTHOOKS=1, src/applet/sandboxTransport.ts): the spec serves sandbox/ on
 // loopback as the shell's server does and hands its origin to the page as the shell would. No hub, no sign-in: the
 // vault the self-test waits for is a record only, at an address that can't resolve.
+// Beside it, the app as a web build told of a sandbox origin (PARACHUTE_SANDBOX_ORIGIN, docs/HOSTING.md), with no seams:
+// built and previewed, and on the dev server, each serving its own proxy (vite.config.ts).
 //   npx playwright test -c playwright.sandbox.config.ts
 import { defineConfig, devices } from "@playwright/test";
+import { webPorts } from "./e2e/sandboxPort";
 
-// SANDBOX_E2E_PORT: another port, so this run, the bench and the app's own e2e can share a machine
+// SANDBOX_E2E_PORT: another port (the four after it are used too), so this run, the bench and the app's own e2e can share a machine
 const rawPort = process.env.SANDBOX_E2E_PORT ?? "4185";
-if (!/^[1-9]\d{0,4}$/.test(rawPort) || Number(rawPort) > 65535) {
-  throw new Error(`Invalid SANDBOX_E2E_PORT (expected 1-65535): ${JSON.stringify(rawPort)}`);
+if (!/^[1-9]\d{0,4}$/.test(rawPort) || Number(rawPort) > 65531) {
+  throw new Error(`Invalid SANDBOX_E2E_PORT (expected 1-65531): ${JSON.stringify(rawPort)}`);
 }
 const PORT = rawPort;
+const WEB = webPorts(Number(PORT));
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 
 export default defineConfig({
@@ -24,5 +28,9 @@ export default defineConfig({
   outputDir: "test-results-sandbox",
   use: { ...devices["Desktop Chrome"], browserName: "chromium", ...(executablePath ? { launchOptions: { executablePath } } : {}), baseURL: `http://localhost:${PORT}`, serviceWorkers: "block", trace: "retain-on-failure" },
   // a build of its own (the seams are in it), apart from dist/
-  webServer: { command: `VITE_APPLET_TESTHOOKS=1 npx vite build --outDir dist-sandbox && npx vite preview --outDir dist-sandbox --port ${PORT} --strictPort`, url: `http://localhost:${PORT}`, reuseExistingServer: false, timeout: 180_000 },
+  webServer: [
+    { command: `VITE_APPLET_TESTHOOKS=1 npx vite build --outDir dist-sandbox && npx vite preview --outDir dist-sandbox --port ${PORT} --strictPort`, url: `http://localhost:${PORT}`, reuseExistingServer: false, timeout: 180_000 },
+    { command: `npx vite build --outDir dist-sandbox-web && npx vite preview --outDir dist-sandbox-web --port ${WEB.preview.app} --strictPort`, env: { PARACHUTE_SANDBOX_ORIGIN: WEB.preview.sandbox }, url: `http://localhost:${WEB.preview.app}`, reuseExistingServer: false, timeout: 180_000 },
+    { command: `npx vite --port ${WEB.dev.app} --strictPort`, env: { PARACHUTE_SANDBOX_ORIGIN: WEB.dev.sandbox }, url: `http://localhost:${WEB.dev.app}`, reuseExistingServer: false, timeout: 180_000 },
+  ],
 });

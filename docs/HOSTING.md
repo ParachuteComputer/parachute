@@ -24,7 +24,7 @@ link), and the sign-in is kept in the browser's storage for that address.
    policy (`src-tauri/tauri.conf.json`) without the shell's sources, plus `frame-ancestors`, `base-uri`, `form-action`
    and `object-src` (`src/shell/hostedPolicy.ts`). Two lines matter: applets run in srcdoc frames that inherit the
    page's policy before their own narrows it, so `script-src` keeps `'unsafe-inline'`; and `frame-src about:` keeps a
-   frame from being sent anywhere. A host should refuse a build whose policy it hasn't read (Cloud's build does).
+   frame from being sent anywhere (a build told of a sandbox origin names that one too, below). A host should refuse a build whose policy it hasn't read (Cloud's build does).
 4. **Say which Parachute it is**, on the same origin: `/.well-known/parachute-account`, as a hub answers it (JSON with
    its `issuer`). The app reads it once a tab (`src/vault/hosted.ts`) and then:
    - starts at that Parachute: on Cloud (`door: "cloud"`, which a door on your own Cloudflare says too for now) a first screen with one button, **Sign in**; on any other (a
@@ -36,6 +36,54 @@ link), and the sign-in is kept in the browser's storage for that address.
    - on Cloud, or a door that runs Cloud's code, signs in under the name **Parachute**, which it keeps for return addresses of its own.
 5. **Keep `/vault` and `/mcp` if it serves vaults there** (Cloud does, a hub does). `/vault` is also an older way in to
    Vault inside the app; nothing in the app leads to it by a page load, and it is not in `spa`.
+
+## A sandbox origin (optional; off unless the build is told of one)
+
+The app can run its frames on an origin of their own, as it does on a device (docs/design/APPLET-ORIGIN.md, Option C):
+each document goes by `postMessage` to a small page there, `sandbox.html`, and runs inside it, so it no longer inherits
+the app page's policy. **No host serves this yet.** Without it every frame is srcdoc and nothing below applies.
+
+Deploy the origin first, then the build that names it.
+
+1. **An origin that holds nothing else**: https, with no cookies, sign-ins or other pages, and never the app's own
+   (the app ignores that). Best is a domain apart from the app's, so no parent-domain cookie reaches it.
+2. **Two files on it**, at the root: `sandbox/sandbox.html` and `sandbox/sandbox.js` from this repo, at the commit the build is
+   from. They are not in `dist/` on purpose: the app's own origin must not serve them. Serve them byte for byte (no
+   analytics, script or banner added by the host), 404 for every other address, and GET only.
+3. **Their headers.** On both:
+
+   ```
+   Cache-Control: no-store
+   Referrer-Policy: no-referrer
+   X-Content-Type-Options: nosniff
+   ```
+
+   On `/sandbox.html` (`Content-Type: text/html; charset=utf-8`):
+
+   ```
+   Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src about:; form-action 'none'; base-uri 'none'; frame-ancestors https://<the app's origin>
+   ```
+
+   On `/sandbox.js` (`Content-Type: text/javascript; charset=utf-8`) and the 404:
+
+   ```
+   Content-Security-Policy: default-src 'none'; connect-src 'none'; frame-ancestors https://<the app's origin>
+   ```
+
+   No `X-Frame-Options`: the app's page must be able to frame it. `sandboxHeaders` (`src/applet/sandboxOrigin.ts`) gives
+   the same headers.
+4. **Build with it**: `PARACHUTE_SANDBOX_ORIGIN=https://<the sandbox origin> npm run build` (the origin alone, no path; the build
+   stops on anything else). `dist/hosted.json` then has it as `sandbox`, and in the `csp`'s `frame-src`. A host that
+   checks the policy must be told to accept that.
+5. **Check it**: sign in, wait for the self-test, open an applet: its iframe's `src` is on the sandbox origin.
+   Settings › Applets says so if the separate frame failed its self-test.
+
+To turn it off, build without the variable. While the origin can't be reached (offline too) or fails its self-test, frames
+go back to srcdoc, so the page's policy keeps `'unsafe-inline'` for now.
+
+On this machine the dev and preview servers serve the proxy themselves when the origin is `http://127.0.0.1:<port>`:
+`PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:1421 npm run dev`. For a preview, give `vite preview` the same variable as the build.
+Never deploy a build made with a `127.0.0.1` origin.
 
 `dist/sw.js` is the web app's service worker (registered in a browser only, never in the app on a device), so a host
 must serve it at `/sw.js`. It keeps the app's own page (the one carrying `<meta name="parachute-shell">`, never another
@@ -76,8 +124,13 @@ and walks: first screen with nothing to type, sign-in back to `/oauth/callback`,
 no refusal in the console, a reload on an applet's and a note's address, and the `?add=` links. What only real Cloud
 shows (its consent page naming Parachute, vaults on a host apart from the sign-in) is walked on Cloud's staging.
 
+The sandbox origin: `playwright.sandbox.config.ts` runs applets through it on a built app and on the dev server, and
+without it; `e2e/hostile.spec.ts` runs a hostile frame both ways, the second on a stand-in host with a sandbox origin
+beside it.
+
 ## Not yet
 
+- **A hosted sandbox origin** (above): no host serves one, and it has no offline copy of its own.
 - **Offline in a browser** the app opens (above), but a note typed while offline isn't kept.
 - **A hub's front page.** Core serves `@openparachute/app` (the older hosted app) at `/`, refuses `/oauth/…` there, and
   can't fetch this build as a package. Three things in parachute-core, none started here.
