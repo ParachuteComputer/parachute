@@ -10,7 +10,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { hubState } from "./hub";
 import { loopbackPort } from "../src/applet/sandboxOrigin";
-import { startSandboxServer } from "../scripts/sandbox-server";
+import { askedPath, startSandboxServer } from "../scripts/sandbox-server";
 
 const ROOT = join(import.meta.dirname, "..");
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain" };
@@ -28,19 +28,19 @@ export function fileIn(dir: string, path: string): string | null {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) && statSync(file).isFile() ? file : null;
 }
 
-export async function startCloudDoor(build = "dist"): Promise<CloudDoor> {
+export async function startCloudDoor(build = "dist", hub: { origin: string } = hubState()): Promise<CloudDoor> {
   const DIST = join(ROOT, build);
   if (!existsSync(join(DIST, "hosted.json"))) throw new Error(`${build}/ isn't built: playwright.config.ts's webServer builds it, unless a server was already running on E2E_PORT (stop that one)`);
-  const hub = hubState();
   const hosted = JSON.parse(readFileSync(join(DIST, "hosted.json"), "utf8")) as { csp: string; spa: string[]; sandbox?: string };
   // the tests' hub is on this machine in the clear: a real host's policy takes https only. Nothing else is loosened.
   const csp = hosted.csp.replace("connect-src 'self'", `connect-src 'self' ${hub.origin} ${hub.origin.replace(/^http/, "ws")}`);
   const seen: string[] = [];
   let slowMs = 0;
   const server: Server = createServer((req, res) => {
-    const path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
-    seen.push(`${req.method} ${path}`);
+    const path = askedPath(req.url);
     const send = (status: number, type: string, body: string | Buffer) => { res.writeHead(status, { "content-type": type, "content-security-policy": csp, "cache-control": "no-store" }); res.end(body); };
+    if (path === null) return send(400, "text/plain", "bad request");
+    seen.push(`${req.method} ${path}`);
     if (path === "/.well-known/parachute-account") return void setTimeout(() => send(200, "application/json", JSON.stringify({ issuer: hub.origin, door: "cloud", account_mcp_endpoint: `${hub.origin}/account/mcp`, vault_url_template: `${hub.origin}/vault/{name}` })), slowMs);
     if (KEPT.some((k) => k.test(path))) return send(503, "application/json", JSON.stringify({ error: "route_missing" }));
     const file = fileIn(DIST, path);

@@ -234,6 +234,9 @@ pass. And on the `srcdoc` path in the native app, a frame that sends itself to t
 refused, so it is not named or stopped: it becomes the proxy's static page, which sends nothing on and gets no command
 (APPLET-ORIGIN.md). Inside the proxy, the proxy's own `frame-src about:` refuses that navigation too.
 
+A stopped embed stays stopped while its page is open, also when a self-test that fails takes it off the page and a later
+one that passes draws it again. Opening the page again (or its Stop, then Open), or the embed's own Revoke and then Allow, starts it.
+
 ### When it can't run
 
 Each of these is the shell's sentence in the embed's place, not the component's, so a hostile component can't hide

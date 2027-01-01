@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 // The sandbox proxy's origin on the web: what the build takes as one, what whoever serves it must send, and which pages
 // use it (docs/design/APPLET-ORIGIN.md PR 3).
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { get } from "node:http";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startCloudDoor } from "../../e2e/cloudDoor";
 import { SEEN_MAX, startSandboxServer } from "../../scripts/sandbox-server";
 import { loopbackPort, parseSandboxOrigin, sandboxHeaders } from "./sandboxOrigin";
 
@@ -36,15 +39,20 @@ describe("what the proxy's host sends", () => {
     expect(sandboxHeaders("/sandbox.html", [])["content-security-policy"]).toMatch(/frame-ancestors 'none'$/);
   });
 
-  const ask = (url: string, options: { method?: string; headers?: Record<string, string> } = {}) => new Promise<{ status: number; body: string }>((ok, no) => {
+  const ask = (url: string, options: { method?: string; path?: string; headers?: Record<string, string> } = {}) => new Promise<{ status: number; body: string }>((ok, no) => {
     get(url, { agent: false, ...options }, (res) => { let body = ""; res.on("data", (c) => { body += c; }); res.on("end", () => ok({ status: res.statusCode!, body })); }).on("error", no);
   });
+  /** A path sent as written: a URL made of it here would throw first, or be changed. */
+  const raw = (origin: string, path: string) => ask(origin, { path });
+  const MALFORMED = ["/%ZZ", "/%", "/%E0%A4%A", "/sandbox.html%ZZ", "//"];
   it("is two files, GET only, under its own address only", async () => {
     const s = await startSandboxServer(0, () => ["http://localhost:1420"]);
     try {
       expect(await ask(`${s.origin}/sandbox.html?shell=x`)).toEqual({ status: 200, body: readFileSync("sandbox/sandbox.html", "utf8") });
       expect(await ask(`${s.origin}/sandbox.js`)).toEqual({ status: 200, body: readFileSync("sandbox/sandbox.js", "utf8") });
       for (const path of ["/", "/package.json", "/%2e%2e/package.json", "/constructor"]) expect((await ask(`${s.origin}${path}`)).status, path).toBe(404);
+      // a path that can't be read is refused, and it goes on serving (this line's next ask)
+      for (const path of MALFORMED) expect((await raw(s.origin, path)).status, path).toBe(400);
       expect((await ask(`${s.origin}/sandbox.html`, { method: "POST" })).status).toBe(405);
       expect((await ask(`${s.origin}/sandbox.html`, { headers: { host: `rebound.example:${new URL(s.origin).port}` } })).status).toBe(404);
       // it remembers what it served, not what it was asked for, and only the last of it
@@ -52,6 +60,17 @@ describe("what the proxy's host sends", () => {
       for (let i = 0; i < SEEN_MAX; i++) await ask(`${s.origin}/sandbox.js?${i}`);
       expect(s.seen).toEqual(Array(SEEN_MAX).fill("GET /sandbox.js"));
     } finally { await s.close(); }
+  });
+  it("and the tests' stand-in host answer a path that can't be read with 400, and go on", async () => {
+    const at = mkdtempSync(join(tmpdir(), "door-"));
+    writeFileSync(join(at, "hosted.json"), JSON.stringify({ csp: "default-src 'self'; connect-src 'self'", spa: [] }));
+    writeFileSync(join(at, "index.html"), "the page");
+    const door = await startCloudDoor(relative(process.cwd(), at), { origin: "http://127.0.0.1:1" });
+    try {
+      for (const path of MALFORMED) expect((await raw(door.origin, path)).status, path).toBe(400);
+      expect(await ask(`${door.origin}/any%20where`)).toEqual({ status: 200, body: "the page" });
+      expect(door.seen).toEqual(["GET /any where"]);
+    } finally { await door.close(); rmSync(at, { recursive: true }); }
   });
 });
 

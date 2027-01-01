@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Glyph } from "../ui/Glyph";
 import { Link } from "react-router";
 import type { Note } from "@openparachute/surface-client";
-import AppletFrame from "../applet/frame";
+import AppletFrame, { useOpening } from "../applet/frame";
 import { resolvedOf } from "../applet/discovery";
 import { codeKindOf, modulePage, prepare } from "../applet/code";
 import { kitFor } from "../applet/kits/kitFor";
@@ -88,6 +88,7 @@ type Read = { state: "reading" } | { state: "run"; html: string } | { state: "sa
 
 function Section({ rec, a }: { rec: VaultRecord; a: Keyed }) {
   const mode = useGate();
+  const opening = useOpening();
   const [, bump] = useState(0);
   useEffect(() => grants.onChange(() => bump((n) => n + 1)), []);
   const subject = subjectOf(rec.key, a.noteId);
@@ -150,7 +151,7 @@ function Section({ rec, a }: { rec: VaultRecord; a: Keyed }) {
       {/* whose it is, above its frame: what the frame draws under it is the applet's, not Settings' */}
       <p className="small quiet bundle-section-from">From <Link to={to}><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> {name}</Link></p>
       {read.state === "say" ? <p className="quiet">{read.line} <Link to={to}>Open {name}</Link></p>
-        : read.state === "run" ? <SectionFrame html={read.html} rec={rec} a={a} /> : <p className="quiet" aria-busy="true">Opening…</p>}
+        : read.state === "run" ? <SectionFrame html={read.html} rec={rec} a={a} stopKey={`${opening}|${a.keys.scope}|${a.keys.html}`} /> : <p className="quiet" aria-busy="true">Opening…</p>}
     </section>
   );
 }
@@ -158,7 +159,7 @@ function Section({ rec, a }: { rec: VaultRecord; a: Keyed }) {
 /** Reads only, in the folders its card allowed: what a section may do. */
 const readsOnly = (m: Manifest) => m.allow.map((r) => ({ path: r.path, verbs: r.verbs.filter((v) => v === "read") })).filter((r) => r.verbs.length > 0);
 
-function SectionFrame({ html, rec, a }: { html: string; rec: VaultRecord; a: Keyed }) {
+function SectionFrame({ html, rec, a, stopKey }: { html: string; rec: VaultRecord; a: Keyed; stopKey: string }) {
   const [height, setHeight] = useState(SECTION_MIN);
   const allow = useMemo(() => readsOnly(a.manifest), [a.manifest]);
   const grant = useMemo(() => resolvedOf({ allow } as Manifest), [allow]);
@@ -173,5 +174,5 @@ function SectionFrame({ html, rec, a }: { html: string; rec: VaultRecord; a: Key
     ]);
   }, [rec.key, a.noteId]); // eslint-disable-line react-hooks/exhaustive-deps
   const ready = useMemo(() => ({ applet: { id: a.manifest.id, name: a.manifest.name }, access: allow, services: [], place: "settings", screen: a.settings!.screen, page: { sized: true }, shown: true }), [a.manifest.id, a.manifest.name, a.settings!.screen, allow]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <AppletFrame html={html} title={a.settings!.name} router={router} grant={grant} ready={ready} height={height} />;
+  return <AppletFrame html={html} title={a.settings!.name} router={router} grant={grant} ready={ready} height={height} stopKey={stopKey} />;
 }

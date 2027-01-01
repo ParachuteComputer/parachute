@@ -154,6 +154,22 @@ test("a hostile embedded component can't read the host page, the home vault or a
     await expect(page.locator('iframe.embed-frame[title="Leaver"]')).toHaveCount(0);
     await expect(host(page).getByRole("heading", { name: "Home" })).toBeVisible();
     await expect(page.locator('iframe.embed-frame[title="Snoop"]')).toHaveCount(1);
+    // the self-test's pass goes (one that failed in another window), which takes the whole run off the page, and comes
+    // back: the rest runs again, and that one is still stopped
+    // (run again it would leave again, and be stopped again: so no frame is made for it at all)
+    await page.evaluate(() => { const w = window as unknown as { __made: string[] }; w.__made = []; new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n instanceof Element) for (const f of [n, ...n.querySelectorAll("iframe")]) if (f.matches("iframe.embed-frame")) w.__made.push(f.getAttribute("title")!); }))).observe(document.body, { childList: true, subtree: true }); });
+    const other = await page.context().newPage(), KEY = "parachute.applets.selftest.v1";
+    await other.goto("/hosted.json");
+    const pass = await other.evaluate((k) => { const was = localStorage.getItem(k)!; localStorage.removeItem(k); return was; }, KEY);
+    expect(pass).toBeTruthy();
+    await expect(page.getByText(/^Applets are off on this device/)).toBeVisible();
+    await expect(page.locator(".embed-place, iframe.applet-frame:visible")).toHaveCount(0);
+    await other.evaluate(([k, v]) => localStorage.setItem(k, v), [KEY, pass]);
+    await expect(embed(page, "Events").getByText("Seed swap")).toBeVisible();
+    await expect(page.locator('.embed-place[data-embed="leaver"]')).toContainText("«Leaver» tried to leave its sealed frame and was stopped.");
+    await expect(page.locator('iframe.embed-frame[title="Leaver"]')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __made: string[] }).__made.sort())).toEqual(["Events", "Snoop"]);
+    await other.close();
   } finally { await tearDown(made); }
 });
 

@@ -9,6 +9,11 @@ import { sandboxHeaders } from "../src/applet/sandboxOrigin";
 const read = (name: string) => readFileSync(join(import.meta.dirname, "..", "sandbox", name));
 const FILES: Record<string, string> = { "/sandbox.html": "sandbox.html", "/sandbox.js": "sandbox.js" };
 
+/** The path a request asks for, decoded, or null: one that can't be read (`/%ZZ`, `//`), which is answered 400. */
+export function askedPath(url: string | undefined): string | null {
+  try { return decodeURIComponent(new URL(url ?? "/", "http://x").pathname); } catch { return null; }
+}
+
 /** How many of the last requests it remembers. */
 export const SEEN_MAX = 200;
 export type SandboxServer = { origin: string; /** The last requests for its own files (`GET /sandbox.html`). */ seen: string[]; close(): Promise<void> };
@@ -22,6 +27,7 @@ export async function startSandboxServer(port: number, ancestors: () => readonly
     const answer = (status: number, body: string | Buffer, as = "", extra: Record<string, string> = {}) => { res.writeHead(status, { ...sandboxHeaders(as, ancestors()), ...extra }); res.end(body); };
     // another name for this address (DNS rebinding) gets nothing
     if (req.headers.host !== `127.0.0.1:${at}`) return answer(404, "not found");
+    if (askedPath(req.url) === null) return answer(400, "bad request");
     if (req.method !== "GET") return answer(405, "method not allowed", "", { allow: "GET" });
     if (!file) return answer(404, "not found");
     seen.push(`GET ${path}`);

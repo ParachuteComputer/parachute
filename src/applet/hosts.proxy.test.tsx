@@ -982,7 +982,7 @@ describe("EmbedIframe proxy routing and isolation", { timeout: 20_000 }, () => {
     const view = render(
       <MemoryRouter initialEntries={["/page"]}>
         <Routes>
-          <Route path="/page" element={<PageEmbeds host={home} hostNote="A-page" embeds={[{ name: "stats", record: "A-stats", props }]} from={[]} />} />
+          <Route path="/page" element={<PageEmbeds host={home} hostNote="A-page" embeds={[{ name: "stats", record: "A-stats", props }]} from={[]} opening="here" />} />
         </Routes>
       </MemoryRouter>,
     );

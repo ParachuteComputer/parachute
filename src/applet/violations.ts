@@ -24,6 +24,35 @@ export function judge(id: string, at = now()): Promise<"mine" | "other" | "unnam
   }, NAME_WAIT_MS));
 }
 
+// ── frames stopped for trying to leave, by which frame each is (its opening, its code), for this window's life: the screen
+// that holds one takes it off the page while the self-test hasn't passed and draws it again once it has, and it is still
+// the one that was stopped. Only the person opening it again forgets it ──
+export type Stop = "named" | "unnamed";
+const stops = new Map<string, Stop>();
+const stopListeners = new Set<() => void>();
+/** How this frame was stopped, or false. */
+export const stoppedAs = (frame: string): Stop | false => stops.get(frame) ?? false;
+export const stopFrame = (frame: string, how: Stop) => { stops.set(frame, how); stopListeners.forEach((f) => f()); };
+// judged now, a moment after the refusal: opened again meanwhile, it isn't the one that was refused
+const judging = new Set<{ frame: string }>();
+/** Stop this frame unless another one navigated (`judge`, by its `id`), also when it has left the page meanwhile. */
+export async function stopIfIts(frame: string, id: string): Promise<boolean> {
+  const mine = { frame };
+  judging.add(mine);
+  const who = await judge(id);
+  if (!judging.delete(mine) || who === "other") return false;
+  stopFrame(frame, who === "mine" ? "named" : "unnamed");
+  return true;
+}
+/** Forget the stop of the frame named `under`, and of each named under it (`under|…`). */
+export const forgetStops = (under: string) => {
+  const its = (k: string) => k === under || k.startsWith(`${under}|`);
+  for (const k of [...stops.keys()]) if (its(k)) stops.delete(k);
+  for (const j of [...judging]) if (its(j.frame)) judging.delete(j);
+  stopListeners.forEach((f) => f());
+};
+export const subscribeStops = (cb: () => void) => { stopListeners.add(cb); return () => { stopListeners.delete(cb); }; };
+
 // ── pages stopped when no one frame could be named: when they open again, what came from someone else's vaults waits ──
 const heldPages = new Map<string, Set<string>>();
 /** Every embed of this page from someone else's vault waits at Review until the person allows it again. */

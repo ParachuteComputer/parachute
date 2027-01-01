@@ -30,7 +30,8 @@ import { transcriptionNotice } from "../vault/transcription";
 import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
 import { askAgain, keptAt, onFresh, onReach, unreachable } from "../vault/readCache";
 import { noteHref, titleOf } from "../vault/notes";
-import AppletFrame, { appletPage } from "../applet/frame";
+import AppletFrame, { appletPage, useOpening, useStopped } from "../applet/frame";
+import { forgetStops } from "../applet/violations";
 import { deviceReporter, MESSAGE_MAX, type FrameReport } from "../applet/report";
 import { toast } from "../kit/screen";
 import { changeNoteOf } from "../applet/diff";
@@ -311,6 +312,10 @@ export default function AppletScreen() {
   const [started, setStarted] = useState(() => (startedByTap.get(location.key) ?? false) || chosenHome);
   // started as the home chosen here, by no tap: it stops when the settings, as read again, no longer name it
   const asHomeOnly = useRef(startedAsHome.has(location.key) || (!(startedByTap.get(location.key) ?? false) && chosenHome));
+  // this opening of it: a frame stopped in it for trying to leave stays stopped, also while the self-test takes it off the
+  // page, until the person opens it again (leaves and comes back, Stop then Open, Allow)
+  const opening = useOpening(`${key}|${appletId}|${askedNote ?? ""}`);
+  useEffect(() => { if (!started) forgetStops(opening); }, [started, opening]);
   const startByTap = () => { asHomeOnly.current = false; setStarted(true); };
   const named = !!rec && !!appletId && home?.vault === rec.key && home.noteId === appletId;
   useEffect(() => { if (asHomeOnly.current && settingsReadNow() && !named) { asHomeOnly.current = false; setStarted(false); } }, [named]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1266,7 +1271,11 @@ export default function AppletScreen() {
   useEffect(() => (isVaultApplet ? subscribeNewVaults(() => sessionNow.current?.sendEvent("vault.fresh", { vaults: true })) : undefined), [isVaultApplet]);
   // kept running while hidden (shell/kept.tsx) only while it runs the person's own code, with nothing from another vault
   // (no imports from one, no embeds), and no note handed to it
-  const keepable = granted && started && !!page && !handed && !sized && !!rec && isMine(rec) && loaded.state === "ok" && loaded.imports.every((i) => i.own && i.whose === "mine");
+  // (nor one stopped for trying to leave: coming back to it opens it again)
+  // which frame is stopped: its code, and the person's Reload; not the vaults it reaches, which change with no tap here
+  const stopKey = `${opening}|applet|${keys?.html ?? ""}:${frameRun}`;
+  const stoppedFrame = useStopped(stopKey);
+  const keepable = !stoppedFrame && granted && started && !!page && !handed && !sized && !!rec && isMine(rec) && loaded.state === "ok" && loaded.imports.every((i) => i.own && i.whose === "mine");
   useEffect(() => { kept.keepable(keepable); }, [keepable]); // eslint-disable-line react-hooks/exhaustive-deps
   // hidden: it is told, and a picker open for it closes (a recorder stays live, docked in RecordingLine); shown again: told, and its note read again
   const shownBefore = useRef(kept.shown);
@@ -1583,6 +1592,7 @@ export default function AppletScreen() {
           allowDone();
           // said over the applet, which is running by then: nothing waits on it
           void keptInHome?.then((ok) => { if (!ok) sheetsRef.current.shell.say(ALLOW_NOT_KEPT); });
+          forgetStops(`${opening}|applet`);
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
           // the bytes shown, kept after the grant (never awaited: a tap that leaves at once keeps its Allow). A version
           // written before this lands finds no release and asks with its card, which is the safe side
@@ -1684,12 +1694,12 @@ export default function AppletScreen() {
       waits={<>Finish signing in on that page in your browser. {name} goes on once you're back.</>} unavailable={signIns.here ? undefined : OPEN_THE_APP}
       onSignIn={async () => { await signInTo(subject, signInService); signInAsked(signInService.id); setFrameRun((n) => n + 1); }} onStop={() => stopSignIn(subject, signInService)}
       onClose={() => { signInLater.current.add(signInService.id); signInAsked(signInService.id); }} />}
-    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
+    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} stopKey={stopKey} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}
       onSave={savePick} onCancel={() => { picking.done?.(false); setPicking(null); setPickError(null); }} error={pickError} passcode={needsPasscode ? { value: passcode, set: setPasscode } : null}
       one={pickNow.one} mineOnly={!!ownName && (KEEPS_NOTES as readonly string[]).includes(ownName)} />}
-    {router && page && sized && rec && isMine(rec) && <PageEmbeds host={rec} hostNote={entry.noteId} embeds={entry.embeds} from={loaded.state === "ok" ? loaded.from : []} />}
+    {router && page && sized && rec && isMine(rec) && <PageEmbeds host={rec} hostNote={entry.noteId} embeds={entry.embeds} from={loaded.state === "ok" ? loaded.from : []} opening={opening} />}
     {/* last: the recorder rests at the screen's foot, below the frame and its embeds */}
     {device.ui}
   </>, true);

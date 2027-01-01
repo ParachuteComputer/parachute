@@ -1,6 +1,6 @@
 // The sealed frame (copied from the Uni app's src/interface/frame.tsx). The app's faces go in with the look, as data:
 // URLs (theme/fonts.ts: the frame's content policy allows fonts only so), and the theme event names the same stacks.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SyntheticEvent } from "react";
 import { Link } from "react-router";
 import vaultClientSource from "virtual:vault-client-kit";
 import { modulePage, type CodeKind } from "./code";
@@ -13,7 +13,7 @@ import { cssOf } from "../theme/theme";
 import { frameHead } from "../kit/frameCss";
 import type { Router } from "./router";
 import type { Resolved } from "./needs";
-import { judge, loadedAgain, probing } from "./violations";
+import { forgetStops, loadedAgain, probing, stopFrame, stopIfIts, stoppedAs, subscribeStops } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
 import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxyOnly, proxySrc, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme } from "./sandboxTransport";
@@ -257,6 +257,17 @@ export function useProxyTransport(opts: {
   };
 }
 
+/** One opening of a screen that holds frames, as the start of their `stopKey`s (violations.ts `stops`): what was stopped in
+ *  it is forgotten when the screen goes, or `of` (what it has open) changes. */
+export function useOpening(of = ""): string {
+  const at = useId();
+  useEffect(() => () => forgetStops(at), [at, of]);
+  return at;
+}
+
+/** Whether the frame of this `stopKey` was stopped for trying to leave, and how. */
+export const useStopped = (stopKey: string) => useSyncExternalStore(subscribeStops, () => stoppedAs(stopKey));
+
 /**
  * The sealed-frame host, shared by the real frame and the self-test's frame.
  * It owns the session (only messages from this iframe's own window are read),
@@ -275,7 +286,9 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
    *  carries none): when they change, the Look's own go to the frame as a `fonts` event. */ fonts?: string;
   /** Whether the frame is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean;
   /** The sandbox proxy's origin (sandboxTransport.ts `useSandboxOrigin`), fixed for the frame's life: the document runs
-   *  there. None: it is the frame's srcdoc. */ via?: string | null }) {
+   *  there. None: it is the frame's srcdoc. */ via?: string | null;
+  /** Which frame this is to the screen that holds it (`useOpening`, and its code): its stop outlasts this mount, which ends
+   *  when the self-test's gate closes. None: the stop is this mount's. */ stopKey?: string }) {
   const via = opts.via ?? null;
   const frame = useRef<HTMLIFrameElement>(null);
   const session = useRef<Session | null>(null);
@@ -292,7 +305,9 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   useLayoutEffect(() => { onReportRef.current = opts.onReport; }, [opts.onReport]);
   // stopped because this frame tried to leave ("named"), or because something on the page did and no one frame could be
   // named ("unnamed")
-  const [stopped, setStopped] = useState<false | "named" | "unnamed">(false);
+  const mount = useOpening();
+  const stopKey = opts.stopKey ?? mount;
+  const stopped = useStopped(stopKey);
   // which frame this is, for telling whose navigation a violation was (violations.ts)
   const id = useRef(`f${Math.random().toString(36).slice(2)}`);
   const tokensRef = useRef(opts.tokens ?? tokensNow);
@@ -344,7 +359,14 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   }, [sendFonts, via, srcDoc]);
 
   // not for `stopOnViolation`: a host's transport comes and goes with the self-test's verdict, and a stop outlasts that
-  useEffect(() => { setStopped(false); }, [srcDoc, router, grant]);
+  // (a `stopKey` says itself which frame it is: what its session is made of may change with no one opening it again)
+  const ran = useRef({ srcDoc, router, grant });
+  useEffect(() => {
+    const was = ran.current;
+    if (was.srcDoc === srcDoc && was.router === router && was.grant === grant) return;
+    ran.current = { srcDoc, router, grant };
+    forgetStops(mount);
+  }, [srcDoc, router, grant, mount]);
 
   useEffect(() => {
     const activeToken = via ? docToken : null;
@@ -368,9 +390,9 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       // seconds on a first start). The probe's own frame still hears it above: it is the probe's pass
       if (!own && probing() && isNavProbe(blocked)) return;
       if (!stopOnViolation) return;
-      if (own) { s?.close(); resetProxy(); setStopped("named"); return; }
+      if (own) { s?.close(); resetProxy(); stopFrame(stopKey, "named"); return; }
       // stop this frame if it is the one that navigated, or if no one frame can be named
-      void judge(id.current).then((w) => { if (w !== "other") { s?.close(); setStopped(w === "mine" ? "named" : "unnamed"); } });
+      void stopIfIts(stopKey, id.current).then((its) => { if (its) s?.close(); });
     };
     const onMessage = (e: MessageEvent) => {
       if (!s) return;
@@ -432,7 +454,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       if (sheet !== sheetSent) { sheetSent = sheet; s.sendEvent("sheet", sheet); }
     });
     return () => { disarmSession(); s?.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
-  }, [srcDoc, router, grant, stopOnViolation, via, docToken, docLoaded, resetProxy, liveProxy, armSession, disarmSession, readMessage, postTo, deliverDoc, sendScheme]);
+  }, [srcDoc, router, grant, stopOnViolation, stopKey, via, docToken, docLoaded, resetProxy, liveProxy, armSession, disarmSession, readMessage, postTo, deliverDoc, sendScheme]);
 
   const onLoad = useCallback((e: SyntheticEvent<HTMLIFrameElement>) => {
     const el = e.currentTarget;
@@ -569,10 +591,11 @@ export function useProxyHandshakeTimeout(
  * proxy self-test passed, it runs through the sandbox proxy (`useHostProxyOrigin`); otherwise
  * as srcdoc, or on a web build told of the origin, not at all. Its only door is the contract session.
  */
-export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
+export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown, stopKey }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
   /** An applet's own screen (and Parts, which shows what an applet gets): it gets the person's stylesheet. An applet's
    *  section in Settings doesn't. */ sheet?: boolean;
   /** Whether its screen is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean;
+  /** As `useSealedFrame`'s: for a screen that draws this only while the gate is open. */ stopKey?: string;
   /** What the frame said of its run (report.ts). */ onReport?: (r: FrameReport) => void;
   /** This frame's element, for the shell to tell a tap in it from a tap anywhere else. */ onElement?: (el: HTMLIFrameElement | null) => void;
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {
@@ -581,7 +604,7 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   const { via, off, retry, fallback } = useHostProxyOrigin();
   // the Look's own faces are in the srcdoc as they are now (frameCss.ts fontsFor): the same moment's are what it was made with
   const { srcDoc, baked } = useMemo(() => ({ srcDoc: frameSrcDoc(html, { page: !sized, sheet }), baked: lookFontsNow() }), [html, sized, sheet]);
-  const { frame, stopped, onLoad, srcDoc: liveDoc, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, onSession, onReport, sheet, shown: via === undefined ? false : shown, fonts: baked, via: via ?? null });
+  const { frame, stopped, onLoad, srcDoc: liveDoc, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, onSession, onReport, sheet, shown: via === undefined ? false : shown, fonts: baked, via: via ?? null, stopKey });
   useProxyHandshakeTimeout(via, sessionTokenRef, ackedTokenRef, stopped, fallback, proxyAttempt, attemptRef);
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
