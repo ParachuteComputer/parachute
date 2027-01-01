@@ -15,7 +15,7 @@ import {
   type TokenResponse,
 } from "@openparachute/surface-client";
 import { exactOrigin, isLoopback } from "./address";
-import { canList, fixedHost, levelIn, LIST_SCOPE, onIssuer, scopeFor, type Level, type Parachute } from "./parachute";
+import { canList, fixedHost, levelIn, LIST_SCOPE, mayHold, scopeFor, type Level, type Parachute } from "./parachute";
 import { servedBy } from "./hosted";
 import { registerVaultForgetter } from "./forget";
 import { runsCloudWorkers } from "./store";
@@ -111,6 +111,8 @@ export type Pending = {
   iss?: true;
   /** signed in under the hub's reserved id for the app (its `app_client_id`), not a registration of the app's own */
   reserved?: true;
+  /** a later sign-in using the same issuer and clientId succeeded while this flow was still waiting */
+  clientOk?: true;
 };
 
 /** Hubs that refused the app their reserved id at the token address: they get a registration again, as before (kept
@@ -223,10 +225,11 @@ function isPending(v: unknown, expectedState?: string): v is Pending {
   if (!isSafeHttp(p.accountMcp)) return false;
   const pub = p.publicOrigin === undefined ? undefined : exactOrigin(p.publicOrigin);
   if (p.publicOrigin !== undefined && pub === null) return false;
+  if (p.boundOrigins !== undefined && (!Array.isArray(p.boundOrigins) || p.boundOrigins.length > 20 || !p.boundOrigins.every((o) => typeof o === "string" && exactOrigin(o) === o))) return false;
+  const listed = [...(pub ? [pub] : []), ...((p.boundOrigins as string[] | undefined) ?? [])];
   const vtSample = typeof p.vaultTemplate === "string" ? p.vaultTemplate.replace("{name}", "x") : "";
   if (typeof p.vaultTemplate !== "string" || !fixedHost(p.vaultTemplate) || !isSafeHttp(vtSample)) return false;
-  const vtUrl = new URL(vtSample);
-  if (vtUrl.origin !== issuer && !onIssuer(vtSample, issuer) && !(pub !== undefined && pub !== null && vtUrl.origin === pub && vtUrl.protocol === new URL(issuer).protocol)) return false;
+  if (!mayHold(vtSample, issuer, listed)) return false;
   if (p.door !== undefined && p.door !== "cloud" && p.door !== "personal") return false;
   if (p.undescribed !== undefined && p.undescribed !== true) return false;
   if (p.unanswered !== undefined && p.unanswered !== true) return false;
@@ -242,6 +245,7 @@ function isPending(v: unknown, expectedState?: string): v is Pending {
   if (v.allow !== undefined && !isAllow(v.allow)) return false;
   if (v.iss !== undefined && v.iss !== true) return false;
   if (v.reserved !== undefined && v.reserved !== true) return false;
+  if (v.clientOk !== undefined && v.clientOk !== true) return false;
   return true;
 }
 
@@ -272,21 +276,37 @@ function sweepPending(now = Date.now()) {
   } catch { /* storage off */ }
 }
 
-/** Check (before sweeping expired flows) whether a prior fresh sign-in to `issuer` stopped at its first step,
- *  even if older than PENDING_TTL_MS, so a dead cached client registration is dropped on retry. */
-function hasStaleFirstStep(issuer: string): boolean {
+/** Check (before sweeping expired flows) whether a prior unproven fresh sign-in to `issuer` with `cachedClientId`
+ *  stopped at its first step, even if older than PENDING_TTL_MS, so a dead cached registration is dropped on retry. */
+function hasStaleFirstStep(issuer: string, cachedClientId: string): boolean {
   const store = pendingStore();
   if (!store) return false;
   try {
     for (const k of pendingKeys(store)) {
       const keyState = k === PENDING_LEGACY_KEY ? undefined : k.slice(PENDING_PREFIX.length);
       const p = parsePending(store.getItem(k), keyState);
-      if (p && p.issuer === issuer && (p.step === "list" || (p.step === "open" && p.why === "signin" && p.how === "key"))) {
+      if (p && !p.clientOk && !p.reserved && p.issuer === issuer && p.clientId === cachedClientId && (p.step === "list" || (p.step === "open" && p.why === "signin" && p.how === "key"))) {
         return true;
       }
     }
   } catch { /* storage off */ }
   return false;
+}
+
+/** Mark waiting flows for the same `issuer` and `clientId` as having a confirmed registration once a sign-in
+ *  succeeds (and drop already-expired ones for that same registration), leaving live concurrent flows completable. */
+function markClientConfirmed(issuer: string, clientId: string, now = Date.now()) {
+  const store = pendingStore();
+  if (!store) return;
+  try {
+    for (const k of pendingKeys(store)) {
+      if (k === PENDING_LEGACY_KEY) continue;
+      const p = parsePending(store.getItem(k), k.slice(PENDING_PREFIX.length));
+      if (!p || p.issuer !== issuer || p.clientId !== clientId) continue;
+      if (isExpired(p, now)) store.removeItem(k);
+      else if (!p.clientOk) store.setItem(k, JSON.stringify({ ...p, clientOk: true }));
+    }
+  } catch { /* storage off */ }
 }
 
 clearShellLegacyPending();
@@ -414,13 +434,6 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
   try { named = new URL(String(meta.issuer)).origin; } catch { /* not an address: refused below */ }
   if (named !== parachute.issuer) throw new Error(`That Parachute calls itself ${String(meta.issuer).slice(0, 80)}, not ${parachute.issuer}. Nothing was added.`);
   if (![meta.authorization_endpoint, meta.token_endpoint, meta.registration_endpoint].every((e) => onOrigin(e, parachute.issuer))) throw new Error("That Parachute's sign-in addresses aren't on the same site. Nothing was added.");
-  // a sign-in that never came back may have died on a registration the hub no longer knows: register again (only at
-  // a new sign-in: its next steps follow at once, with the registration the hub just took). Check before sweeping
-  // expired records so retries after PENDING_TTL_MS still recover from a dead registration.
-  // (only one that stopped at its first step: the listing, or the consent when the key listed the vaults; past that,
-  // the hub took the registration, kept so a hub whose owner approves new registrations doesn't have to again)
-  if (b.fresh && hasStaleFirstStep(parachute.issuer)) forgetClient(parachute.issuer);
-  sweepPending();
   // the hub's reserved id for this app (Parachute Cloud's `parachute-app`, cloud #421), for the return only the shell
   // catches: its pages name it Parachute, not an app that registered itself. Only where the hub says who sent each
   // return (RFC 9207): every hub returns to that one loopback, so a code from another hub under this public id must be
@@ -434,7 +447,15 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
   const own = cloudy && !inShell() && servedBy(parachute.issuer);
   let as = cloudy ? (own ? cloudOwnName() : cloudClientName()) : undefined;
   // (a registration kept under the other name, from a Cloud that refused this one, is used as it is)
-  let clientId = reserved ? parachute.appClientId! : cachedClient(parachute.issuer, redirect, as) ?? (own ? cachedClient(parachute.issuer, redirect, cloudClientName()) : null);
+  const cached = reserved ? null : cachedClient(parachute.issuer, redirect, as) ?? (own ? cachedClient(parachute.issuer, redirect, cloudClientName()) : null);
+  // a sign-in that never came back may have died on a registration the hub no longer knows: register again (only at
+  // a new sign-in: its next steps follow at once, with the registration the hub just took). Check before sweeping
+  // expired records so retries after PENDING_TTL_MS still recover from a dead registration.
+  // (only one that stopped at its first step with the same cached clientId, and before a later sign-in confirmed it)
+  const dropped = !!(b.fresh && cached && hasStaleFirstStep(parachute.issuer, cached));
+  if (dropped) forgetClient(parachute.issuer);
+  sweepPending();
+  let clientId = reserved ? parachute.appClientId! : (dropped ? null : cached);
   if (!clientId) {
     try {
       clientId = (await registerClient(meta.registration_endpoint, { clientName: as ?? CLIENT_NAME, redirectUri: redirect }, fetchImpl)).client_id;
@@ -538,9 +559,13 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   if (!token.access_token) throw new Error("Your Parachute's answer didn't finish the sign-in.");
   // a token refused below is ended at the hub first: nothing on this device holds it
   const endIt = () => revoke({ issuer: pending.issuer, clientId: pending.clientId, refreshToken: token.refresh_token, revocationEndpoint: pending.revocationEndpoint });
+  const finish = (out: SignedIn): SignedIn => {
+    markClientConfirmed(out.pending.issuer, out.pending.clientId);
+    return out;
+  };
   if (pending.step === "list") {
     if (!canList(token.scope)) { await endIt(); throw new Error("Your Parachute didn't let this app see which vaults are yours. Nothing was added."); }
-    return { pending, token, vault: null, level: null };
+    return finish({ pending, token, vault: null, level: null });
   }
   if (pending.step === "manage") {
     // one vault's admin and nothing else of the hub: anything more (or less) is ended at once, never held
@@ -556,7 +581,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
           ? `Your Parachute didn't give admin of ${vault}, so nothing was added to your home. Try Add to home again, and tick admin on your Parachute's page.`
           : `Your Parachute didn't let this app manage who reaches ${vault}. Nothing changed.`);
     }
-    return { pending, token, vault, level: null };
+    return finish({ pending, token, vault, level: null });
   }
   // what the token holds of the vault asked for: the hub's word (its scope); a token for something else (account-wide,
   // or another vault) is refused, not stored
@@ -569,7 +594,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   if (extra.length) { await endIt(); throw new Error("Your Parachute gave more access than this app asked for. Nothing was added: sign in again and leave the extra access unticked."); }
   const aud = audienceVault(token.access_token) ?? token.vault ?? vault;
   if (aud !== vault) { await endIt(); throw new Error("Your Parachute answered for a vault it wasn't asked for. Nothing was added."); }
-  return { pending, token, vault, level };
+  return finish({ pending, token, vault, level });
 }
 
 /** The manage step Make it mine asks for (shell/makeMine.ts): the shell's own, never an applet's. */
