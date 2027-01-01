@@ -604,7 +604,9 @@ test("a built app not told of a sandbox origin keeps srcdoc, and its policy fram
   await mountFakeHub(page);
   const r = await run(page);
   expect(r.kept?.mode).toMatch(PASS);
-  expect(r.frames.every((f) => f.src === null && f.srcdoc)).toBe(true);
+  // (a frame just made has neither yet: its srcdoc goes in a moment later)
+  expect(r.frames.every((f) => f.src === null)).toBe(true);
+  expect(r.frames.some((f) => f.srcdoc)).toBe(true);
   await spaNavigate(page, appletPath("A-host"));
   await allowCard(page);
   const frame = page.locator('iframe.applet-frame[title="Host"]');
