@@ -465,7 +465,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
  *  an origin or `null`, later verdict changes never reload a running host or clear `stopped`. Only `fallback()`
  *  (handshake timeout) switches a latched proxy mount to `srcdoc`. On a web build told of a sandbox origin (`proxyOnly`)
  *  `via` is never null: it is undefined, with `off` saying why, until this window's self-test through the proxy has passed,
- *  and again on that mount when the proxy doesn't take its document in time (until the self-test is run again). */
+ *  again if a later run doesn't pass, and on that mount alone when the proxy doesn't take its document in time. */
 export function useHostProxyOrigin(): { via: string | null | undefined; off: FrameOff | null; /** `off` for this mount alone: try it again. */ retry: (() => void) | null; fallback: () => void } {
   const origin = useSandboxOrigin();
   const only = proxyOnly();
@@ -478,6 +478,7 @@ export function useHostProxyOrigin(): { via: string | null | undefined; off: Fra
     return origin || null;
   });
   useEffect(() => {
+    if (only && via && (may === "failed" || may === "unanswered")) { setVia(undefined); return; }
     if (via !== undefined) return;
     if (only) {
       if (may === "waiting") setSilent(false);

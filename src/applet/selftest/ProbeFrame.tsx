@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { frameSrcDoc, useSealedFrame } from "../frame";
 import { CSP_META, NO_DEVICES } from "../srcdoc";
-import { hasProxyAnswered, PROXY_ANSWER_MS, proxyUnreachable } from "../sandboxTransport";
+import { hasProxyAnswered, PROXY_ANSWER_MS, proxyOnly, proxyUnreachable, WEB_PROXY_ANSWER_MS } from "../sandboxTransport";
 import { isNavProbe } from "./probe";
 import type { Router } from "../router";
 
@@ -17,8 +17,9 @@ type ProbeProps = { html: string; router: Router; nav: boolean; via?: string | n
 
 /** Total time the proxy gets on the main stage on its own clock (covers a late `px:load` plus every sequential check timeout in `PROBE_HTML`). */
 const PROXY_MAIN_MAX_MS = 30_000;
-/** Total time the proxy gets on a nav stage on its own clock (covers a late `px:load` plus the 2 s nav wait). */
-const PROXY_NAV_MAX_MS = 8_000;
+/** Total time the proxy gets on a nav stage on its own clock past its answer's (a late `px:load`, then the 2 s nav wait). */
+const PROXY_NAV_PAST_MS = 3_000;
+const answerMs = () => (proxyOnly() ? WEB_PROXY_ANSWER_MS : PROXY_ANSWER_MS);
 
 /**
  * The self-test's frame: the same sealed host and srcdoc builder as the real
@@ -62,7 +63,7 @@ export default function ProbeFrame({ html, router, nav, via = null, onSilent, on
   const docIn = !via || answered;
   useEffect(() => {
     if (docIn) return;
-    const t = window.setTimeout(() => { if (silentRef.current) silentRef.current(); else if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, PROXY_ANSWER_MS);
+    const t = window.setTimeout(() => { if (silentRef.current) silentRef.current(); else if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, answerMs());
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docIn]);
@@ -75,7 +76,7 @@ export default function ProbeFrame({ html, router, nav, via = null, onSilent, on
   // Bound the whole stage through the proxy even after `px:load` cancels PROXY_ANSWER_MS.
   useEffect(() => {
     if (!via) return;
-    const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, nav ? PROXY_NAV_MAX_MS : PROXY_MAIN_MAX_MS);
+    const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, nav ? answerMs() + PROXY_NAV_PAST_MS : PROXY_MAIN_MAX_MS);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [via, nav]);

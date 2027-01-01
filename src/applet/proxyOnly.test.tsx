@@ -177,6 +177,10 @@ describe("frames on a web build told of a sandbox origin", { timeout: 20_000 }, 
     expect(screen.getAllByText(CHECKING)).toHaveLength(2);
     await answer();
     expect(frames()).toHaveLength(6);
+    // and a later check that fails turns off what was running too
+    await act(async () => { run.runSelfTest(); });
+    await answer(true);
+    expect(frames()).toEqual([]);
   });
 });
 

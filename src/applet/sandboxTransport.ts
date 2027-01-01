@@ -20,6 +20,8 @@ const LOOPBACK = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/;
  *  and how long a real host waits for `sandbox_origin` discovery before falling back to srcdoc. Real hosts use
  *  `HOST_PROXY_TIMEOUT_MS` (`frame.tsx`) for the `px:ack` handshake timeout. */
 export const PROXY_ANSWER_MS = 5_000;
+/** The same wait on a web build told of a sandbox origin: it is over the network there, and without an answer nothing runs. */
+export const WEB_PROXY_ANSWER_MS = 10_000;
 /** Color schemes accepted by sandbox.js for matching embed transparency across light/dark themes. */
 export type ProxyScheme = "light" | "dark";
 
