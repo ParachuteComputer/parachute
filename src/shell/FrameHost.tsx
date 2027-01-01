@@ -243,12 +243,13 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
   const hostRef = useRef<FrameHostApi | null>(null);
   const id = useRef(`bh${Math.random().toString(36).slice(2)}`);
   const [stopped, setStopped] = useState(false);
-  useEffect(() => { setStopped(false); }, [doc]);
+  useEffect(() => { setStopped(false); setLeftToken(null); }, [doc]);
   const armRef = useRef<() => void>(() => {});
   const failRef = useRef<(why: string, persist: boolean) => void>((why, persist) => failedRef.current(why, persist));
   const clearWatchdogRef = useRef<() => void>(() => {});
   const graceStopRef = useRef<((why: string) => boolean) | null>(null);
   const [leftToken, setLeftToken] = useState<string | null>(null);
+  const leftTokenRef = useRef<string | null>(null);
   const loadedTokenRef = useRef<string | null>(null);
   const loadedSrcDocRef = useRef<{ el: HTMLIFrameElement; doc: string } | null>(null);
 
@@ -261,7 +262,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
     stopped,
     frame: ref,
     id: id.current,
-    onReset: () => { heard.current = false; loadedTokenRef.current = null; hostRef.current?.close(); },
+    onReset: () => { heard.current = false; loadedTokenRef.current = null; leftTokenRef.current = null; hostRef.current?.close(); },
     onBeforeSend: () => { heard.current = false; loadedTokenRef.current = null; hostRef.current?.close(); },
   });
   useProxyHandshakeTimeout(via, proxy.sessionTokenRef, proxy.ackedTokenRef, stopped ? "named" : false, fallback, proxy.proxyAttempt, proxy.attemptRef);
@@ -324,9 +325,11 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
     const host = createFrameHost(post, shellDeps((to, replace) => navRef.current(to, { replace }), () => ref.current, "vault", () => true), { slot: "bar" });
     hostRef.current = host;
     // A frame-src-blocked navigation emits both px:violation and a second px:load (applet/violations.ts), and a
-    // co-emitted px:violation can also sit queued behind a watchdog timeout. Close RPC, stop the watchdog, and hide the
-    // iframe immediately, then wait NAME_WAIT_MS before resetting the proxy and calling onFailed(..., false) so a queued
-    // px:violation still arrives before barFailed unmounts BarHost and persists it.
+    // co-emitted px:violation or the Bar's own { pf: 1, failed } message can also sit queued behind a watchdog timeout.
+    // Close RPC, stop the watchdog, and hide the iframe immediately, then wait NAME_WAIT_MS before resetting the proxy
+    // and calling onFailed(..., false) so a queued violation or failure still arrives before barFailed unmounts BarHost
+    // and persists it. Once the wait starts the session is terminal: outer proxy loads are ignored and leftToken stays
+    // set for matching the old token.
     let left = false;
     let leftTimer: number | null = null;
     const clearLeft = () => { if (leftTimer !== null) { window.clearTimeout(leftTimer); leftTimer = null; } };
@@ -336,6 +339,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
       left = true;
       host.close();
       clearWatchdogRef.current();
+      leftTokenRef.current = activeToken;
       setLeftToken(activeToken);
       leftTimer = window.setTimeout(() => {
         leftTimer = null;
@@ -370,23 +374,32 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
           }
           return;
         }
-        if (left) return;
         data = note.data;
       } else {
         if (e.source === null || e.source !== ref.current?.contentWindow) return;
         data = e.data;
       }
       const d = data as { pf?: unknown; hello?: unknown; beat?: unknown; failed?: unknown } | null;
+      if (d && typeof d === "object" && d.pf === 1 && typeof d.failed === "string") {
+        clearLeft();
+        if (via) {
+          host.close();
+          proxy.resetProxy();
+          setStopped(true);
+        }
+        failRef.current(d.failed.slice(0, 300), true);
+        return;
+      }
+      if (left) return;
       if (d && typeof d === "object" && d.pf === 1 && d.beat === 1) { if (heard.current) armRef.current(); return; }
       if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { if (heard.current) return; heard.current = true; armRef.current(); tell(); sendLook(host, look.current); return; }
-      if (d && typeof d === "object" && d.pf === 1 && typeof d.failed === "string") { failRef.current(d.failed.slice(0, 300), true); return; }
       host.handle(data);
     };
     addEventListener("message", onMessage);
     const initialScheme = schemeOf(tokensNow());
     const off = followLook(host, look.current, via ? proxy.sendScheme : undefined, initialScheme);
     if (via) proxy.deliverDoc(activeToken, initialScheme);
-    return () => { clearLeft(); if (graceStopRef.current === waitThenStop) graceStopRef.current = null; proxy.disarmSession(); host.close(); if (hostRef.current === host) hostRef.current = null; removeEventListener("message", onMessage); off(); };
+    return () => { clearLeft(); if (activeToken !== null && leftTokenRef.current === activeToken) leftTokenRef.current = null; if (graceStopRef.current === waitThenStop) graceStopRef.current = null; proxy.disarmSession(); host.close(); if (hostRef.current === host) hostRef.current = null; removeEventListener("message", onMessage); off(); };
   }, [via, activeToken, doc, stopped]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // a new address, a new count, a place pinned: told at once
@@ -395,10 +408,15 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
 
   // a srcdoc iframe loads once per (element, doc); a second load is its page gone (it navigated itself away): the app's
   // own bar, now, for this session. Recorded without resetting in a passive effect so a synchronous WebKit load on mount
-  // is never erased. Through the proxy the outer load is sandbox.html's (the bar document's own loads arrive as px:load above).
+  // is never erased. Through the proxy the outer load is sandbox.html's (the bar document's own loads arrive as px:load
+  // above), and outer loads during a grace wait are ignored so the pending stop remains terminal.
   const onLoad = useCallback((e: SyntheticEvent<HTMLIFrameElement>) => {
     const el = e.currentTarget;
-    if (via) { proxy.onProxyLoad(el); return; }
+    if (via) {
+      if (leftTokenRef.current !== null) return;
+      proxy.onProxyLoad(el);
+      return;
+    }
     if (el.getAttribute("srcdoc") !== doc) return;
     if (loadedSrcDocRef.current?.el === el && loadedSrcDocRef.current.doc === doc) {
       failRef.current("it left its page", false);

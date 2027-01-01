@@ -533,18 +533,24 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     act(() => { vi.advanceTimersByTime(NAME_WAIT_MS * 2); });
     expect(bh1.onFailed).toHaveBeenCalledTimes(1);
 
-    // Case 2: outer proxy reload cancels the pending "it left its page" grace timer.
+    // Case 2: outer proxy reload during the grace wait is ignored; the session stays terminal and hidden,
+    // no replacement token is sent, and "it left its page" still fires once after NAME_WAIT_MS.
     const bh2 = await mountBarHost();
     const b2 = bh2.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
     const { seen: seen2, load: load2 } = await proxyHandshake(b2);
     await from(b2.contentWindow!, { px: "load", token: load2.token });
     expect(b2.style.display).toBe("none");
+    const sentBeforeReload = seen2.length;
     act(() => { b2.dispatchEvent(new Event("load")); });
-    const tok2 = lastLoad(seen2)!.token!;
-    expect(tok2).not.toBe(load2.token);
-    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS * 2); });
-    expect(bh2.onFailed).not.toHaveBeenCalled();
-    expect(bh2.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')?.style.display).toBe("");
+    expect(seen2.length).toBe(sentBeforeReload);
+    expect(lastLoad(seen2)!.token).toBe(load2.token);
+    expect(bh2.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')?.style.display).toBe("none");
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS); });
+    expect(bh2.onFailed).toHaveBeenCalledTimes(1);
+    expect(bh2.onFailed).toHaveBeenCalledWith("it left its page", false);
+    expect(bh2.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS); });
+    expect(bh2.onFailed).toHaveBeenCalledTimes(1);
 
     // Case 3: a second px:load cancels the watchdog so "it went silent" cannot preempt the grace wait.
     const { WATCHDOG_MS } = await import("./FrameHost");
@@ -651,6 +657,136 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     expect(real2.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
     expect(JSON.parse(localStorage.getItem(FRAMES_KEY)!).barFailed).toBeUndefined();
     real2.unmount();
+    vi.useRealTimers();
+  });
+
+  it("ignores outer proxy loads during the watchdog grace wait, keeps the bar hidden, and still lets a queued violation win", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { NAME_WAIT_MS } = await import("../applet/violations");
+    const { WATCHDOG_MS } = await import("./FrameHost");
+    await sandboxOrigin();
+
+    // Watchdog expires, outer iframe fires load within NAME_WAIT_MS: token does not rotate, RPC stays closed,
+    // bar stays hidden, and onFailed("it went silent", false) fires once after NAME_WAIT_MS.
+    const bh1 = await mountBarHost();
+    const b1 = bh1.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { seen: seen1, load: load1 } = await proxyHandshake(b1);
+    b1.getClientRects = () => [new DOMRect(0, 0, 300, 56)] as unknown as DOMRectList;
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+    b1.focus();
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS); });
+    expect(b1.style.display).toBe("none");
+    const before1 = seen1.length;
+    act(() => {
+      vi.advanceTimersByTime(25);
+      b1.dispatchEvent(new Event("load"));
+    });
+    expect(seen1.length).toBe(before1);
+    expect(lastLoad(seen1)!.token).toBe(load1.token);
+    expect(bh1.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')?.style.display).toBe("none");
+    await from(b1.contentWindow!, { px: "msg", token: load1.token, data: { pf: 1, id: "g-during-grace", method: "nav.go", params: { to: "/v/home/a/r1" } } });
+    expect(seen1.length).toBe(before1);
+    expect(bh1.onFailed).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS - 25); });
+    expect(bh1.onFailed).toHaveBeenCalledTimes(1);
+    expect(bh1.onFailed).toHaveBeenCalledWith("it went silent", false);
+    expect(bh1.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS); });
+    expect(bh1.onFailed).toHaveBeenCalledTimes(1);
+
+    // Same setup, but a queued frame-src violation with the old token arrives after the ignored outer load and wins.
+    const bh2 = await mountBarHost();
+    const b2 = bh2.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { seen: seen2, load: load2 } = await proxyHandshake(b2);
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS); });
+    expect(b2.style.display).toBe("none");
+    const before2 = seen2.length;
+    act(() => {
+      vi.advanceTimersByTime(25);
+      b2.dispatchEvent(new Event("load"));
+    });
+    expect(seen2.length).toBe(before2);
+    expect(b2.style.display).toBe("none");
+    await from(b2.contentWindow!, { px: "violation", token: load2.token, directive: "frame-src", blockedURI: OUT });
+    expect(bh2.onFailed).toHaveBeenCalledTimes(1);
+    expect(bh2.onFailed).toHaveBeenCalledWith("it tried to leave its sealed frame", true);
+    expect(bh2.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS * 2); });
+    expect(bh2.onFailed).toHaveBeenCalledTimes(1);
+
+    // Replacing js during the grace wait clears the terminal flag so the replacement doc's outer load proceeds.
+    const bh3 = await mountBarHost({ js: "export function Bar() { return null; } // a" });
+    const b3 = bh3.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { load: load3 } = await proxyHandshake(b3);
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS); });
+    expect(b3.style.display).toBe("none");
+    bh3.rerender(
+      <MemoryRouter initialEntries={["/"]}>
+        <bh3.mod.BarHost hash="tsx:bar2" js="export function Bar() { return null; } // b" imports={[]} state={BAR_STATE} onFailed={bh3.onFailed} />
+      </MemoryRouter>,
+    );
+    const b3Next = bh3.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const seen3Next = recordPosts(b3Next.contentWindow!);
+    act(() => { b3Next.dispatchEvent(new Event("load")); });
+    const load3Next = lastLoad(seen3Next)!;
+    expect(load3Next.token).not.toBe(load3.token);
+    expect(b3Next.style.display).toBe("");
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS * 2); });
+    expect(bh3.onFailed).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("accepts the Bar's own failed message matched against the old token during the grace wait", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { NAME_WAIT_MS } = await import("../applet/violations");
+    const { WATCHDOG_MS } = await import("./FrameHost");
+    await sandboxOrigin();
+
+    // Startup watchdog expires before hello; wrong-token and non-null-origin failed messages are dropped,
+    // an outer load is ignored, and the Bar's own { pf: 1, failed } for the old token wins and persists.
+    const bh1 = await mountBarHost();
+    const b1 = bh1.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { seen: seen1, load: load1 } = await proxyHandshake(b1, { sendHello: false });
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS); });
+    expect(b1.style.display).toBe("none");
+    expect(bh1.onFailed).not.toHaveBeenCalled();
+    const before1 = seen1.length;
+    act(() => { b1.dispatchEvent(new Event("load")); });
+    expect(seen1.length).toBe(before1);
+    await from(b1.contentWindow!, { px: "msg", token: "wrong", data: { pf: 1, failed: "spoofed" } });
+    await from(b1.contentWindow!, { px: "msg", token: load1.token, data: { pf: 1, failed: "bad origin" } }, PROXY);
+    expect(bh1.onFailed).not.toHaveBeenCalled();
+    expect(b1.style.display).toBe("none");
+    act(() => { vi.advanceTimersByTime(25); });
+    await from(b1.contentWindow!, { px: "msg", token: load1.token, data: { pf: 1, failed: "TypeError: bar blew up" } });
+    expect(bh1.onFailed).toHaveBeenCalledTimes(1);
+    expect(bh1.onFailed).toHaveBeenCalledWith("TypeError: bar blew up", true);
+    expect(bh1.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS * 2); });
+    expect(bh1.onFailed).toHaveBeenCalledTimes(1);
+
+    // Same on a grace wait started by a second px:load.
+    const bh2 = await mountBarHost();
+    const b2 = bh2.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { load: load2 } = await proxyHandshake(b2);
+    await from(b2.contentWindow!, { px: "load", token: load2.token });
+    expect(b2.style.display).toBe("none");
+    await from(b2.contentWindow!, { px: "msg", token: "wrong", data: { pf: 1, failed: "spoofed" } });
+    expect(bh2.onFailed).not.toHaveBeenCalled();
+    await from(b2.contentWindow!, { px: "msg", token: load2.token, data: { pf: 1, failed: "ReferenceError: late" } });
+    expect(bh2.onFailed).toHaveBeenCalledTimes(1);
+    expect(bh2.onFailed).toHaveBeenCalledWith("ReferenceError: late", true);
+    expect(bh2.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS * 2); });
+    expect(bh2.onFailed).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 
