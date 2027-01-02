@@ -14,7 +14,7 @@ import HubWindow from "../views/HubWindow";
 import OpenLink, { LinksIn } from "../links/LinksIn";
 import AppletScreen from "../views/AppletScreen";
 import Settings from "../views/Settings";
-import { gateNow, SelfTestRunner } from "../applet/selftest/run";
+import { SelfTestRunner } from "../applet/selftest/run";
 import { officialPath, retiredAddress, SIMPLE_HOME } from "../applet/parachuteSource";
 import ConnectAI from "../views/ConnectAI";
 import { arrived, installTapListener } from "../open/mark";
@@ -38,7 +38,7 @@ import { startKept } from "../vault/kept";
 import BottomBar from "./BottomBar";
 import { keptId, KeptApplets } from "./kept";
 import { atFirstEntry, noteEntry, setHomeNamer } from "../ui/history";
-import { startNow, startPlace } from "./start";
+import { startNow, startOff, startPlace } from "./start";
 import { homeFace as homeFaceOf, offersOwn } from "./bundles";
 import { appletsNow } from "../applet/useApplets";
 import { barNow, openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
@@ -261,7 +261,7 @@ function useStart(): boolean {
       if (at !== null && Date.now() - landedAt.current > REDECIDE_MS) { landed.current = null; return; }
       if (at === null || !settingsReadNow() || !there(at) || !atFirstEntry()) { if (at !== null && (!there(at) || !atFirstEntry())) landed.current = null; return; }
       // (a gate closed for a moment, a self-test running again, decides nothing)
-      if (gateNow() === "closed") return;
+      if (startOff()) return;
       const to = startNow(), where = to?.href ?? "/";
       if (where === at) return;
       to?.go();

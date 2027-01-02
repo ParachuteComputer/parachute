@@ -30,4 +30,7 @@ test-results-bench/
 playwright-report-bench/
 # the sandbox proxy's own e2e (playwright.sandbox.config.ts)
 dist-sandbox/
+dist-sandbox-web/
+# the web build told of a sandbox origin (playwright.config.ts)
+dist-proxy/
 test-results-sandbox/

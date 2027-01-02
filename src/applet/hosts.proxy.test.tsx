@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // End-to-end host tests for AppletFrame and EmbedIframe on the sandbox proxy vs srcdoc fallback:
 // - Both hosts use the proxy when sandbox_origin answers and this window's in-memory proxy self-test passed for the current gate mode.
-// - Both hosts fall back to srcdoc when on web, without a sandbox origin, when proxy hasn't passed, failed, or is weaker than srcdoc.
+// - Both hosts fall back to srcdoc without a sandbox origin (as on a web build not told of one), when proxy hasn't passed, failed, or is weaker than srcdoc.
 // - A frame-src violation from a proxied host stops that frame (named); forged/stale/bad-origin messages do not.
 // - RPC replies come only from the current session (closed or rotated sessions never answer or accept messages).
 // - Later in-memory verdict changes (or unrelated storage changes) never reload a running host or clear `stopped`; newly mounted hosts read this window's verdict.
@@ -33,6 +33,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string) => (cmd === "sandbox_origin" ? Promise.resolve(shell.origin) : Promise.resolve(null))),
 }));
 
+const GRANT = {};
 const PROXY = "http://127.0.0.1:43210";
 const OUT = "http://127.0.0.1:59999";
 const VERSION = "1.0.0-test";
@@ -168,6 +169,43 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     });
     expect(frame.hasAttribute("src")).toBe(false);
     expect(frame.getAttribute("srcdoc")).toContain("<p>applet body</p>");
+  });
+
+  it("loads through the proxy on a web build told of a sandbox origin", async () => {
+    vi.stubGlobal("__SANDBOX_ORIGIN__", "https://frames.example");
+    await seedPass("sealed", "sealed");
+    const { container } = await loadAppletFrame();
+    const frame = container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    expect(frame.getAttribute("src")).toBe(proxySrc("https://frames.example"));
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+  });
+
+  it("a srcdoc applet drawn afresh after it was stopped is told it is ready, and isn't taken for one that left", async () => {
+    await seedPass("sealed");
+    const { default: AppletFrame } = await import("./frame");
+    const violations = await import("./violations");
+    const left = vi.spyOn(violations, "loadedAgain");
+    const told: unknown[][] = [];
+    const onElement = (el: HTMLIFrameElement | null) => {
+      if (!el) return;
+      const got: unknown[] = [];
+      told.push(got);
+      Object.defineProperty(el, "contentWindow", { value: { postMessage: (m: unknown) => got.push(m) } });
+    };
+    const draw = (router: ReturnType<typeof createRouter>) => <AppletFrame html="<p>again</p>" title="Demo" router={router} grant={GRANT} ready={{}} onElement={onElement} />;
+    const view = render(draw(createRouter([])));
+    const drawn = () => waitFor(() => { const f = view.container.querySelector("iframe.applet-frame"); expect(f?.getAttribute("srcdoc")).toBeTruthy(); return f!; });
+    const first = await drawn();
+    act(() => { first.dispatchEvent(new Event("load")); });
+    act(() => { first.dispatchEvent(new Event("load")); });
+    act(() => { document.dispatchEvent(Object.assign(new Event("securitypolicyviolation"), { effectiveDirective: "frame-src", blockedURI: "https://out.example/" })); });
+    await waitFor(() => expect(view.getByRole("alert")).toBeTruthy());
+    left.mockClear();
+    view.rerender(draw(createRouter([])));
+    const second = await drawn();
+    expect(second).not.toBe(first);
+    await waitFor(() => expect(told.at(-1)).toContainEqual(expect.objectContaining({ uni: 1, event: "ready" })));
+    expect(left).not.toHaveBeenCalled();
   });
 
   it("stops on a frame-src violation from the proxy, and ignores forged, stale, or bad-origin violations", async () => {
@@ -944,7 +982,7 @@ describe("EmbedIframe proxy routing and isolation", { timeout: 20_000 }, () => {
     const view = render(
       <MemoryRouter initialEntries={["/page"]}>
         <Routes>
-          <Route path="/page" element={<PageEmbeds host={home} hostNote="A-page" embeds={[{ name: "stats", record: "A-stats", props }]} from={[]} />} />
+          <Route path="/page" element={<PageEmbeds host={home} hostNote="A-page" embeds={[{ name: "stats", record: "A-stats", props }]} from={[]} opening="here" />} />
         </Routes>
       </MemoryRouter>,
     );

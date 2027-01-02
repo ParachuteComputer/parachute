@@ -89,6 +89,20 @@ describe("an applet opened while the self-test is still deciding", () => {
     expect(await screen.findByRole("region", { name: "Counter is asking for access" }, { timeout: 20000 })).toBeTruthy();
   }, 60000);
 
+  it("on a web build told of a sandbox origin, Try again gives a frame's Bar that stopped for this session another try too", async () => {
+    vi.stubGlobal("__SANDBOX_ORIGIN__", "https://frames.example");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await open();
+    await checking();
+    const source = await import("../shell/frameSource");
+    const choice = { run: "vault", hash: "tsx:bar", approved: { bar: true } } as unknown as Parameters<typeof source.barNow>[0];
+    source.barFailed("tsx:bar", "the self-test didn't pass", false);
+    expect(source.barNow(choice)).toBeNull();
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(source.barNow(choice)).toEqual({ hash: "tsx:bar" });
+  }, 60000);
+
   it("a shell that doesn't say its version: off, the way to Settings, and no Try again that couldn't start a run", async () => {
     // the shell's answer is outside the app (Tauri's invoke): faked as a shell that didn't answer
     vi.doMock("../applet/selftest/runtime", () => ({ runtimeFacts: () => Promise.resolve({ version: null, runtime: null }) }));

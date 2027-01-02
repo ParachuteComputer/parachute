@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { build, defineConfig, type Plugin } from "vite";
+import { build, defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
-import { hostedManifest } from "./src/shell/hostedPolicy";
+import { startSandboxServer, type SandboxServer } from "./scripts/sandbox-server";
+import { loopbackPort, parseSandboxOrigin } from "./src/applet/sandboxOrigin";
+import { framing, hostedManifest } from "./src/shell/hostedPolicy";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 // Which build this is (src/shell/updates.ts): its commit and that commit's time, which only grows along next, so a feed's
@@ -12,19 +14,44 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 function git(...args: string[]) { try { return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } }
 const BUILD = { at: Number(process.env.PARACHUTE_BUILD_AT || git("log", "-1", "--format=%ct")) || 0, commit: process.env.PARACHUTE_BUILD_COMMIT || git("rev-parse", "--short=7", "HEAD") };
 
+// Where the web build's sandbox proxy is (docs/design/APPLET-ORIGIN.md PR 3, docs/HOSTING.md), from
+// PARACHUTE_SANDBOX_ORIGIN; unset, there is none and every frame is srcdoc. It goes into the page's code, its policy and
+// hosted.json from here alone. On this machine (http://127.0.0.1:<port>) the dev and preview servers serve it too.
+const SANDBOX = parseSandboxOrigin(process.env.PARACHUTE_SANDBOX_ORIGIN);
+if (process.env.PARACHUTE_SANDBOX_ORIGIN && !SANDBOX) throw new Error(`PARACHUTE_SANDBOX_ORIGIN must be one origin, https://<host> or http://127.0.0.1:<port>, with no path (and not the self-test's own, http://127.0.0.1:59999): ${JSON.stringify(process.env.PARACHUTE_SANDBOX_ORIGIN)}`);
+
 // The app's content policy lives in src-tauri/tauri.conf.json (frame-src about: is what stops an applet frame from
 // navigating). The dev and preview servers send the same policy, so the browser the tests drive behaves like the app.
 const csp = JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8")).app?.security?.csp as Record<string, string> | string | null | undefined;
-const cspHeader = typeof csp === "string" ? csp : csp ? Object.entries(csp).map(([k, v]) => `${k} ${v}`).join("; ") : null;
+const cspHeader = typeof csp === "string" ? csp : csp ? Object.entries(framing(csp, SANDBOX)).map(([k, v]) => `${k} ${v}`).join("; ") : null;
 const headers = cspHeader ? { "Content-Security-Policy": cspHeader } : undefined;
 
 // What the build asks of a web host that serves it (docs/HOSTING.md): dist/hosted.json, its policy from the same source.
 function hosted(): Plugin {
   return { name: "parachute-hosted", apply: "build", generateBundle() {
-    if (csp && typeof csp === "object") this.emitFile({ type: "asset", fileName: "hosted.json", source: `${JSON.stringify(hostedManifest(csp), null, 2)}\n` });
+    if (csp && typeof csp === "object") this.emitFile({ type: "asset", fileName: "hosted.json", source: `${JSON.stringify(hostedManifest(csp, SANDBOX), null, 2)}\n` });
     // which build this is, for a host's own checks (Cloud's release job reads the version here)
     this.emitFile({ type: "asset", fileName: ".parachute/info", source: `${JSON.stringify({ name: "parachute", version: pkg.version, commit: BUILD.commit })}\n` });
   } };
+}
+
+// The sandbox proxy beside the dev and preview servers, when its origin is on this machine. It starts once the app's
+// server listens (a restarted dev server opens before the old one closes) and lets only that server's page frame it; the
+// app answers nothing until it is up. A port already taken stops the server, as the app's own does (strictPort).
+function sandboxPort(): Plugin {
+  const beside = ({ httpServer: app, middlewares }: Pick<ViteDevServer | PreviewServer, "httpServer" | "middlewares">) => {
+    const port = loopbackPort(SANDBOX);
+    if (!app || port === null) return;
+    let proxy: Promise<SandboxServer> | null = null;
+    app.once("listening", () => {
+      const at = (app.address() as { port: number }).port;
+      proxy = startSandboxServer(port, () => [`http://localhost:${at}`, `http://127.0.0.1:${at}`]);
+      proxy.catch((e: Error) => { console.error(`The sandbox proxy can't start on ${SANDBOX}: ${e.message}`); process.exit(1); });
+    });
+    middlewares.use((_req, _res, next) => { if (proxy) proxy.then(() => next(), next); else next(); });
+    app.once("close", () => { proxy?.then((p) => p.close(), () => {}); });
+  };
+  return { name: "parachute-sandbox", configureServer: beside, configurePreviewServer: beside };
 }
 
 // The note renderer lives in this repo (packages/surface-render, copied from parachute-surface; AUDIT.md), under its
@@ -98,9 +125,9 @@ function frameKit(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), iifeKit("virtual:vault-client-kit", "./src/applet/kits/vaultClientEntry.ts", "__UniVC"), iifeKit("virtual:react-kit", "./src/applet/kits/reactEntry.ts", "__ParachuteReact"), iifeKit("virtual:react-note-kit", "./src/applet/kits/reactNoteEntry.ts", "__ParachuteReactNote"), iifeKit("virtual:yaml-kit", "./src/applet/kits/yamlEntry.ts", "__ParachuteYamlKit"), frameKit(), hosted()],
+  plugins: [react(), iifeKit("virtual:vault-client-kit", "./src/applet/kits/vaultClientEntry.ts", "__UniVC"), iifeKit("virtual:react-kit", "./src/applet/kits/reactEntry.ts", "__ParachuteReact"), iifeKit("virtual:react-note-kit", "./src/applet/kits/reactNoteEntry.ts", "__ParachuteReactNote"), iifeKit("virtual:yaml-kit", "./src/applet/kits/yamlEntry.ts", "__ParachuteYamlKit"), frameKit(), hosted(), sandboxPort()],
   resolve: { alias },
-  define: { __APP_VERSION__: JSON.stringify(pkg.version), __BUILD__: JSON.stringify(BUILD) },
+  define: { __APP_VERSION__: JSON.stringify(pkg.version), __BUILD__: JSON.stringify(BUILD), __SANDBOX_ORIGIN__: JSON.stringify(SANDBOX) },
   clearScreen: false,
   server: { port: 1420, strictPort: true, headers },
   preview: { headers },

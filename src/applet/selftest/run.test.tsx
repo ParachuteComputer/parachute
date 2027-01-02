@@ -779,7 +779,7 @@ describe("the self-test, from a start", () => {
     await passProxy();
     expect(proxyAllowedNow()).toBe(true);
 
-    // Without a sandbox origin (web build), no startup proxy probe runs.
+    // Without a sandbox origin (a web build not told of one), no startup proxy probe runs.
     cleanup();
     localStorage.setItem("parachute.applets.selftest.v1", JSON.stringify({
       platform: platformName(navigator.userAgent),

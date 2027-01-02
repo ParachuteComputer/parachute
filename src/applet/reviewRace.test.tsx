@@ -66,7 +66,8 @@ describe("Review while a recheck is out (T-625)", () => {
       runSelfTest: () => {},
       selfTestChecking: () => false,
     }));
-    vi.doMock("../applet/frame", () => ({
+    vi.doMock("../applet/frame", async (real) => ({
+      ...(await real<typeof import("./frame")>()),
       default: ({ html, title }: { html: string; title: string }) => <div data-testid="applet-frame" data-title={title}>{html}</div>,
       appletPage: (_k: string, s: string) => s,
     }));

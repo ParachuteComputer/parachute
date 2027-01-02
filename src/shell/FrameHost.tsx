@@ -5,7 +5,7 @@
 // person's choices change. Run as its card's preview (`preview`), it moves nothing (frameBridge.ts).
 // BarHost, below: a frame's `Bar` in the bar's slot (BottomBar.tsx), a second sealed iframe of the same code.
 import { type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { NO_DEVICES, schemeOf, useHostProxyOrigin, useProxyHandshakeTimeout, useProxyTransport } from "../applet/frame";
+import { FrameOffNote, NO_DEVICES, schemeOf, useHostProxyOrigin, useProxyHandshakeTimeout, useProxyTransport } from "../applet/frame";
 import { NAME_WAIT_MS } from "../applet/violations";
 import type { ProxyScheme } from "../applet/sandboxTransport";
 import { useLocation, useNavigate } from "react-router";
@@ -86,7 +86,7 @@ function followLook(host: FrameHostApi, was: Was, onScheme?: (scheme: ProxySchem
 }
 
 export default function FrameHost({ js, imports = [], from, onFailed, shown: visible, preview = false }: { js: string; imports?: readonly FrameModule[]; from: "built-in" | "vault"; onFailed: (why: string, persist: boolean) => void; shown: boolean; preview?: boolean }) {
-  const { via, fallback } = useHostProxyOrigin();
+  const { via, off, retry, fallback } = useHostProxyOrigin();
   const shownRef = useRef(visible);
   shownRef.current = visible;
   // the look as it is when the frame starts, and the person's stylesheet if one runs here; each later change is a `theme`,
@@ -209,8 +209,8 @@ export default function FrameHost({ js, imports = [], from, onFailed, shown: vis
     if (via) proxy.onProxyLoad(e.currentTarget);
   }, [via, proxy.onProxyLoad]);
 
-  if (via === undefined) return null;
   if (stopped) return <p className="applet-stopped error" role="alert">{FRAME_STOPPED_MESSAGE}</p>;
+  if (via === undefined) return off && <main className="screen"><FrameOffNote off={off} retry={retry} /></main>;
   const { src } = proxy;
   return <iframe key={via ?? "srcdoc"} ref={ref} className="app-frame" data-frame={preview ? "preview" : from} title={preview ? "Your frame, previewed" : "Parachute"} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={via ? undefined : doc} onLoad={via ? onLoad : undefined} />;
 }
@@ -225,7 +225,7 @@ export default function FrameHost({ js, imports = [], from, onFailed, shown: vis
  * that stops with an error says why (kept, until its code changes).
  */
 export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; js: string; imports: readonly FrameModule[]; state: BarState; onFailed: (why: string, persist: boolean) => void }) {
-  const { via, fallback } = useHostProxyOrigin();
+  const { via, off, fallback } = useHostProxyOrigin();
   const ref = useRef<HTMLIFrameElement>(null);
   const look = useRef(newWas());
   const doc = useLookDoc((head) => frameDocument(frameKit.js, frameKit.css, js, head, sheetCssNow(), imports, "bar"), js, look.current);
@@ -274,6 +274,9 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
     hostRef.current.event("location", { pathname: l.pathname, search: l.search, hash: l.hash, key: l.key });
     hostRef.current.event("bar", stateRef.current);
   };
+
+  // no frame can be drawn (the sandbox origin stopped answering, or a later self-test failed): the app's own bar, for now
+  useEffect(() => { if (off && off !== "waiting") failedRef.current(off === "unanswered" ? "the address it runs on didn't answer" : "the self-test didn't pass", false); }, [off]);
 
   // on screen in the foreground: marked as the frame's screens are, so a Bar that hangs the app asks again at the next start
   useEffect(() => {

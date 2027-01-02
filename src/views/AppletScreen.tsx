@@ -30,7 +30,8 @@ import { transcriptionNotice } from "../vault/transcription";
 import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
 import { askAgain, keptAt, onFresh, onReach, unreachable } from "../vault/readCache";
 import { noteHref, titleOf } from "../vault/notes";
-import AppletFrame, { appletPage } from "../applet/frame";
+import AppletFrame, { appletPage, useOpening, useStopped } from "../applet/frame";
+import { forgetStops } from "../applet/violations";
 import { deviceReporter, MESSAGE_MAX, type FrameReport } from "../applet/report";
 import { toast } from "../kit/screen";
 import { changeNoteOf } from "../applet/diff";
@@ -61,7 +62,7 @@ import { MAX_CODE_CHARS } from "../vault/limited";
 import { findVault, hostOf, listVaults, originOf, type VaultRecord } from "../vault/store";
 import { covers } from "../vault/parachute";
 import { appletLevel, canWrite, giveBack, heldLevel } from "../vault/reach";
-import { homeVault, LINK_OUT_HOLD_MS } from "../shell/frameSource";
+import { checkAgain, homeVault, LINK_OUT_HOLD_MS } from "../shell/frameSource";
 import { onLevels } from "../shell/levels";
 import { askVault } from "../vault/signInFlow";
 import { screenOf } from "../applet/manifest";
@@ -126,8 +127,9 @@ import { nativeNow } from "../services/native";
 import { hubCheck, knownHubs } from "../services/hubs";
 import type { Session } from "../applet/session";
 import { appDeps, tappingIn } from "../shell/appDeps";
-import { runDecision } from "../applet/selftest/gate";
-import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
+import { runDecision, UNANSWERED } from "../applet/selftest/gate";
+import { proxyOnly } from "../applet/sandboxTransport";
+import { selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { vaultDeps } from "../applet/vaultDeps";
 import { appletOutbox } from "../vault/outbox/applet";
 import { appletKept, applyManifestKeeps, localVaultReads } from "../vault/kept";
@@ -310,6 +312,10 @@ export default function AppletScreen() {
   const [started, setStarted] = useState(() => (startedByTap.get(location.key) ?? false) || chosenHome);
   // started as the home chosen here, by no tap: it stops when the settings, as read again, no longer name it
   const asHomeOnly = useRef(startedAsHome.has(location.key) || (!(startedByTap.get(location.key) ?? false) && chosenHome));
+  // this opening of it: a frame stopped in it for trying to leave stays stopped, also while the self-test takes it off the
+  // page, until the person opens it again (leaves and comes back, Stop then Open, Allow)
+  const opening = useOpening(`${key}|${appletId}|${askedNote ?? ""}`);
+  useEffect(() => { if (!started) forgetStops(opening); }, [started, opening]);
   const startByTap = () => { asHomeOnly.current = false; setStarted(true); };
   const named = !!rec && !!appletId && home?.vault === rec.key && home.noteId === appletId;
   useEffect(() => { if (asHomeOnly.current && settingsReadNow() && !named) { asHomeOnly.current = false; setStarted(false); } }, [named]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -746,7 +752,8 @@ export default function AppletScreen() {
   // its vault needs at the hub (else the card says so, and one tap asks the hub)
   // only from an approval no older than what this device has seen since (a Revoke here raises that), and, on a device
   // that runs approved code only, one made under that same warning
-  const approvedElsewhere = !!signedNow?.run && status !== "ok" && !!subject && signedNow.content.n >= (floorOf(approvalSubject(rec!, entry!.noteId, entry!.manifest.id)) ?? 0)
+  // (nor before the self-test says how applets run here: the grant keeps which it was)
+  const approvedElsewhere = mode !== "closed" && !!signedNow?.run && status !== "ok" && !!subject && signedNow.content.n >= (floorOf(approvalSubject(rec!, entry!.noteId, entry!.manifest.id)) ?? 0)
     && (mode !== "approved-code" || signedNow.content.runs === "approved-code")
     // a section of Settings is out of the approval's hash: the card that was signed must have said it
     && approvalCoversSection(entry?.settings, entry?.manifest.name ?? "", signedNow.content.face);
@@ -1264,7 +1271,12 @@ export default function AppletScreen() {
   useEffect(() => (isVaultApplet ? subscribeNewVaults(() => sessionNow.current?.sendEvent("vault.fresh", { vaults: true })) : undefined), [isVaultApplet]);
   // kept running while hidden (shell/kept.tsx) only while it runs the person's own code, with nothing from another vault
   // (no imports from one, no embeds), and no note handed to it
-  const keepable = granted && started && !!page && !handed && !sized && !!rec && isMine(rec) && loaded.state === "ok" && loaded.imports.every((i) => i.own && i.whose === "mine");
+  // (nor one stopped for trying to leave: coming back to it opens it again)
+  // which frame is stopped: its code; not its run (a sign-in that ends starts another) nor the vaults it reaches, which
+  // change with no tap here
+  const stopKey = `${opening}|applet|${keys?.html ?? ""}`;
+  const stoppedFrame = useStopped(stopKey);
+  const keepable = !stoppedFrame && granted && started && !!page && !handed && !sized && !!rec && isMine(rec) && loaded.state === "ok" && loaded.imports.every((i) => i.own && i.whose === "mine");
   useEffect(() => { kept.keepable(keepable); }, [keepable]); // eslint-disable-line react-hooks/exhaustive-deps
   // hidden: it is told, and a picker open for it closes (a recorder stays live, docked in RecordingLine); shown again: told, and its note read again
   const shownBefore = useRef(kept.shown);
@@ -1393,7 +1405,8 @@ export default function AppletScreen() {
   // Back returns where the person came from: its own screen under this one first (a step), else the screen before it;
   // on the first screen of a start, the launcher
   const back = (nav: Parameters<typeof backOrLauncher>[0]) => { if (kept.shown && stepNow() > 0) history.back(); else backOrLauncher(nav); };
-  const plainNote = note ? <Link to={`${noteHref(rec.key, note.id)}?with=vault`}>Open {titleOf(note)} in the vault view</Link> : null;
+  // (the vault view is off too where no frame runs before the self-test passes: sandboxTransport.ts `proxyOnly`)
+  const plainNote = note && !(mode === "closed" && proxyOnly()) ? <Link to={`${noteHref(rec.key, note.id)}?with=vault`}>Open {titleOf(note)} in the vault view</Link> : null;
   const theirsLabel = notMine ? ` · ${rec.vault}'s` : "";
   // (none on a bar someone else offers, nor for one of Parachute's own the bundle places on the bar itself, or doesn't
   // offer: the bar wouldn't show it)
@@ -1433,8 +1446,8 @@ export default function AppletScreen() {
   // opens by itself once the check passes, as the gate opens (T-590: it read "off" for those seconds after each update)
   if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card selftest" role="status"><p>Checking that applets are sealed on this device…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
   if (mode === "closed" && !asOfficial) return shell(<div className="card selftest" role="status">
-    <p>Applets are off on this device: {selfTest.last?.mode === "failed" ? `the self-test didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : selfTest.saveFailed && selfTest.last ? "the self-test passed, but its result could not be saved" : selfTest.last ? "no matching self-test result is stored" : "the self-test couldn't run"}.</p>
-    <p className="selftest-actions">{selfTest.version && selfTest.runtime && <button type="button" className="quiet-button" onClick={runSelfTest}>Try again</button>}<Link to="/settings/applets">Applets settings</Link></p>
+    <p>Applets are off on this device: {selfTest.unanswered ? UNANSWERED : selfTest.last?.mode === "failed" ? `the self-test didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : selfTest.saveFailed && selfTest.last ? "the self-test passed, but its result could not be saved" : selfTest.last ? "no matching self-test result is stored" : "the self-test couldn't run"}.</p>
+    <p className="selftest-actions">{selfTest.version && selfTest.runtime && <button type="button" className="quiet-button" onClick={checkAgain}>Try again</button>}<Link to="/settings/applets">Applets settings</Link></p>
     {plainNote}</div>);
   if (loaded.state === "loading" || (loaded.state === "ok" && !keys)) return shell(<p className="quiet" role="status">Opening…</p>);
   // a vault the app can't reach or whose sign-in was refused: what is wrong and what to do, in plain words; the hub's own
@@ -1580,6 +1593,7 @@ export default function AppletScreen() {
           allowDone();
           // said over the applet, which is running by then: nothing waits on it
           void keptInHome?.then((ok) => { if (!ok) sheetsRef.current.shell.say(ALLOW_NOT_KEPT); });
+          forgetStops(`${opening}|applet`);
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
           // the bytes shown, kept after the grant (never awaited: a tap that leaves at once keeps its Allow). A version
           // written before this lands finds no release and asks with its card, which is the safe side
@@ -1670,7 +1684,7 @@ export default function AppletScreen() {
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {crash && crash.hash === keys.html && <CrashLine name={name} report={crash} copied={crashCopied}
       onCopy={() => void copyCrash(name, crash).then((ok) => { if (crashRef.current !== crash) return; setCrashCopied(ok); if (!ok) toast("It couldn't be copied here.", { error: true }); })}
-      onReload={tap(() => { signInLater.current.clear(); setCrash(null); setCrashCopied(false); setFrameRun((n) => n + 1); })}
+      onReload={tap(() => { signInLater.current.clear(); setCrash(null); setCrashCopied(false); forgetStops(stopKey); setFrameRun((n) => n + 1); })}
       onRevoke={official ? null : tap(() => { setCrash(null); revoke(); })} />}
     {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
@@ -1681,12 +1695,12 @@ export default function AppletScreen() {
       waits={<>Finish signing in on that page in your browser. {name} goes on once you're back.</>} unavailable={signIns.here ? undefined : OPEN_THE_APP}
       onSignIn={async () => { await signInTo(subject, signInService); signInAsked(signInService.id); setFrameRun((n) => n + 1); }} onStop={() => stopSignIn(subject, signInService)}
       onClose={() => { signInLater.current.add(signInService.id); signInAsked(signInService.id); }} />}
-    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
+    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} stopKey={stopKey} page={`${rec.key}|${entry.noteId}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}
       onSave={savePick} onCancel={() => { picking.done?.(false); setPicking(null); setPickError(null); }} error={pickError} passcode={needsPasscode ? { value: passcode, set: setPasscode } : null}
       one={pickNow.one} mineOnly={!!ownName && (KEEPS_NOTES as readonly string[]).includes(ownName)} />}
-    {router && page && sized && rec && isMine(rec) && <PageEmbeds host={rec} hostNote={entry.noteId} embeds={entry.embeds} from={loaded.state === "ok" ? loaded.from : []} />}
+    {router && page && sized && rec && isMine(rec) && <PageEmbeds host={rec} hostNote={entry.noteId} embeds={entry.embeds} from={loaded.state === "ok" ? loaded.from : []} opening={opening} />}
     {/* last: the recorder rests at the screen's foot, below the frame and its embeds */}
     {device.ui}
   </>, true);

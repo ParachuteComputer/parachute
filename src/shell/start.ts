@@ -7,7 +7,8 @@
 // Otherwise the applet's screen shows its card, or waits, stopped, with Open; that tap is the choice (an Allow that goes
 // on to the hub's page carries it, and it is recorded only when the hub says yes). A first sign-in on a device counts as
 // a start (App.tsx useStart), even before the device's self-test has passed.
-import { gateNow, whenGateKnown } from "../applet/selftest/run";
+import { gateNow, selfTestChecking, selfTestNow, whenGateKnown } from "../applet/selftest/run";
+import { proxyOnly } from "../applet/sandboxTransport";
 import { barNow, readSettings } from "./homeSettings";
 import { listVaults, originOf } from "../vault/store";
 import { holdReleases, releaseWhere } from "../applet/approvedStore";
@@ -63,11 +64,15 @@ export async function startPlace(o: { firstRun?: boolean } = {}): Promise<{ href
   return startNow(o);
 }
 
+/** Applets are off here, so a start opens none. Where every start runs the self-test again (`proxyOnly`), one still
+ *  running isn't off: the home's screen says it is checking, and opens when it passes. */
+export const startOff = () => gateNow() === "closed" && !(proxyOnly() && selfTestChecking(selfTestNow()));
+
 /** Where the app opens, on the settings as read so far (no read of its own). */
 export function startNow(o: { firstRun?: boolean } = {}): { href: string; go(): void } | null {
   // a first sign-in goes to the home even while the self-test hasn't passed yet: its screen says it is checking the sandbox
   // until it does, and shows the card then
-  if (gateNow() === "closed" && !o.firstRun) return null;
+  if (startOff() && !o.firstRun) return null;
   const s = barNow().start;
   // a home in someone else's vault (an agent can write the settings note) never opens by itself
   const rec = s ? listVaults().find((v) => v.key === s.vault) : null;

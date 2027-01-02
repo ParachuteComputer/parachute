@@ -3,8 +3,10 @@
 import { giveBack } from "../vault/reach";
 import { Glyph } from "../ui/Glyph";
 import { useEffect, useState } from "react";
-import { currentUserAgent, proxyAllowedNow } from "../applet/selftest/gate";
-import { proxyStatus, runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
+import { currentUserAgent, proxyAllowedNow, UNANSWERED } from "../applet/selftest/gate";
+import { proxyOnly } from "../applet/sandboxTransport";
+import { checkAgain } from "../shell/frameSource";
+import { proxyStatus, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { takeBack } from "../applet/approvalStore";
 import { forgetSaved } from "../shell/saved";
@@ -225,7 +227,10 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const mode = useGate();
   const run = useSelfTestRun();
   const [, setN] = useState(0);
-  const failed = run.last?.checks.filter((c) => !c.ok) ?? [];
+  // the sandbox origin didn't answer: no check ran, so none is named
+  const failed = run.unanswered ? [] : run.last?.checks.filter((c) => !c.ok) ?? [];
+  // with no srcdoc frame (a web build told of a sandbox origin), the vault view is off too
+  const notes = proxyOnly() ? "Parachute's own screens are off too." : "Every note opens in the vault view.";
   const staysOn = mode === "sealed" || mode === "approved-code";
   const { bad: proxyBad, failed: proxyFailed } = proxyStatus(mode, run, proxyAllowedNow());
   const noUa = !currentUserAgent();
@@ -240,7 +245,8 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
         {run.running || (mode === "closed" && selfTestChecking(run)) ? "Checking that applets are sealed on this device…"
           : mode === "sealed" ? "Applets run sealed here."
           : mode === "approved-code" ? "Applets run approved code only here: one runs only while its code is the code you allowed."
-          : run.last?.mode === "failed" ? `Applets are off on this device: the self-test failed${run.timedOut ? " (it didn't finish)" : ""}. Every note opens in the vault view.`
+          : run.unanswered ? `Applets are off on this device: ${UNANSWERED}. ${notes}`
+          : run.last?.mode === "failed" ? `Applets are off on this device: the self-test failed${run.timedOut ? " (it didn't finish)" : ""}. ${notes}`
           : run.last && run.saveFailed ? `Applets are off on this device: the self-test passed${run.last.mode === "approved-code" ? " (approved code only)" : ""}, but its result could not be saved. Every note opens in the vault view.`
           : run.last && noUa ? `Applets are off on this device: the self-test passed${run.last.mode === "approved-code" ? " (approved code only)" : ""}, but the user agent is empty. Every note opens in the vault view.`
           : run.last ? "Applets are off on this device: no matching self-test result is stored. Every note opens in the vault view."
@@ -255,7 +261,7 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
           ? "The separate applet frame also failed its self-test."
           : "The separate applet frame failed its self-test."}</p>}
       {proxyBad && proxyFailed.length > 0 && <ul className="check-list" aria-label="Separate frame checks that failed">{proxyFailed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
-      {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={runSelfTest}>Check again that applets are sealed</button>}
+      {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={checkAgain}>Check again that applets are sealed</button>}
       <h4 className="settings-sub">Always open with</h4>
       <ul className="plain" aria-label="Defaults">{vaults.map((v) => <DefaultsIn key={v.key} rec={v} />)}</ul>
       {several && <><h4 className="settings-sub">Parachute's applets</h4>

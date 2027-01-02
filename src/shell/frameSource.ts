@@ -23,7 +23,8 @@ import { changeNoteOf } from "../applet/diff";
 import { exportsBar, frameHash, importProblems } from "../frame/checkFrame";
 import { filesOf, importsOf } from "../applet/imports";
 import type { FrameModule } from "./frameDoc";
-import { gateNow, selfTestRunning, subscribeGate } from "../applet/selftest/run";
+import { proxyOnly } from "../applet/sandboxTransport";
+import { gateNow, runSelfTest, selfTestRunning, subscribeGate } from "../applet/selftest/run";
 import { clientFor, onHubAnswered } from "../vault/client";
 import { isMine, HOME_KEY } from "../vault/whose";
 import { listVaults, subscribeVaults, type VaultRecord } from "../vault/store";
@@ -271,6 +272,9 @@ export function declineFrame(vault: string, noteId: string, hash: string) {
 export function askAgain() { failedNow = null; barFailedNow = null; keep({ ...kept(), declined: undefined, failed: undefined, starting: undefined, barFailed: undefined, previewStopped: undefined }); }
 /** Try the frame's navigation again (Settings): only that; the frame's own marks stay as they are. */
 export function retryBar() { barFailedNow = null; keep({ ...kept(), barFailed: undefined }); }
+/** Run the self-test again, asked for by the person. On a web build told of a sandbox origin it may be that the address
+ *  frames run on didn't answer, and does now: a frame's navigation that only stopped for this session is tried again too. */
+export function checkAgain() { if (proxyOnly()) { barFailedNow = null; set({}); } runSelfTest(); }
 /** A card's Preview is on screen (its code's hash), or no longer (null): kept, so a preview that hangs the app is known
  *  at the next start (`previewStopped`, which its card says; shown again, it is that preview's mark again). */
 export function previewShown(hash: string | null) {

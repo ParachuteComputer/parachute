@@ -1,14 +1,16 @@
 // The sandbox proxy (docs/design/APPLET-ORIGIN.md, Option C): a frame's document goes over postMessage to
 // sandbox/sandbox.html on an origin of its own, and runs in the proxy's own srcdoc frame there, so it never inherits the
 // app page's policy. In the shell the proxy is served on loopback (src-tauri/src/sandbox_server.rs), and the page's
-// frame-src names that one origin (lib.rs `start_sandbox`). Where there is none (the web build, the dev server, tests)
-// a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token, scheme? }`, `{ px: "scheme", scheme }`, and
+// frame-src names that one origin (lib.rs `start_sandbox`). On the web the build names it (vite.config.ts,
+// PARACHUTE_SANDBOX_ORIGIN; docs/HOSTING.md), and there a frame runs through it or not at all. Where there is none (a web
+// build not told of one, the shell on the dev server, tests) a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token, scheme? }`, `{ px: "scheme", scheme }`, and
 // `{ px: "msg", data }` to the proxy; `{ px: "ack", token }` (sent before the inner document loads),
 // `{ px: "load", token }`, `{ px: "msg", token, data }` (the document's own, always wrapped) and
 // `{ px: "violation", token }` back.
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { inShell } from "../vault/oauth";
+import { parseSandboxOrigin } from "./sandboxOrigin";
 
 /** What sandbox.js takes as the shell's origin (its ORIGIN_RE): it posts to that origin alone. */
 const SHELL_ORIGIN = /^(?:https?:\/\/[^/\s?#@]+|tauri:\/\/localhost)$/;
@@ -18,6 +20,8 @@ const LOOPBACK = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/;
  *  and how long a real host waits for `sandbox_origin` discovery before falling back to srcdoc. Real hosts use
  *  `HOST_PROXY_TIMEOUT_MS` (`frame.tsx`) for the `px:ack` handshake timeout. */
 export const PROXY_ANSWER_MS = 5_000;
+/** The same wait on a web build told of a sandbox origin: it is over the network there, and without an answer nothing runs. */
+export const WEB_PROXY_ANSWER_MS = 10_000;
 /** Color schemes accepted by sandbox.js for matching embed transparency across light/dark themes. */
 export type ProxyScheme = "light" | "dark";
 
@@ -33,6 +37,22 @@ export function shellOrigin(): string | null {
 }
 
 const usable = (o: unknown): string | null => (typeof o === "string" && LOOPBACK.test(o) && shellOrigin() ? o : null);
+/** Is this a web build told of a sandbox origin? Its page may frame that origin, so no frame here is ever srcdoc (one could
+ *  go there with what it read): each waits for this window's self-test through the proxy, and is off without a pass. */
+export const proxyOnly = (): boolean => !inShell() && __SANDBOX_ORIGIN__ !== null;
+/** How long a self-test stage waits for the proxy's answer here. */
+export const proxyAnswerMs = () => (proxyOnly() ? WEB_PROXY_ANSWER_MS : PROXY_ANSWER_MS);
+/** The longest a self-test stage through the proxy may take, on its own clock (ProbeFrame.tsx); the whole run's bound is
+ *  made of these (run.tsx). The main one: the answer, then every check's own timeout in `PROBE_HTML`, one after
+ *  another (22.5 s) and some over. A navigation one: the answer, then its 2 s wait and a second over. */
+export const proxyStageMaxMs = (nav: boolean) => proxyAnswerMs() + (nav ? 3_000 : 25_000);
+/** The web build's own, if this page isn't on it: a proxy on the app's origin would be no origin of its own. Null in the
+ *  shell, which has its own (`sandboxOrigin`). */
+export const webSandboxOrigin = (): string | null => {
+  if (inShell()) return null;
+  const o = parseSandboxOrigin(__SANDBOX_ORIGIN__);
+  return o && shellOrigin() && o !== shellOrigin() ? o : null;
+};
 
 // undefined: not known yet (the shell is being asked)
 let known: string | null | undefined;
@@ -52,11 +72,11 @@ function current(): string | null | undefined {
   if (known !== undefined) return known;
   const h = hooked();
   if (h !== undefined) return (known = usable(h));
-  if (!inShell()) return (known = null);
+  if (!inShell()) return (known = webSandboxOrigin());
   return undefined;
 }
 
-/** The proxy's origin (`http://127.0.0.1:<port>`), or null: not in the shell, the shell has none, or it didn't answer. */
+/** The proxy's origin, or null: the web build names none, the shell has none, or it didn't answer. */
 export function sandboxOrigin(): Promise<string | null> {
   const now = current();
   if (now !== undefined) return Promise.resolve(now);

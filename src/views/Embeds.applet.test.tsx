@@ -50,7 +50,7 @@ function Opened() { const { id } = useParams(); return <p>Opened {id}</p>; }
 const page = (record: string, name = "stats") => render(
   <MemoryRouter initialEntries={["/page"]}>
     <Routes>
-      <Route path="/page" element={<PageEmbeds host={home} hostNote="A-page" embeds={[{ name, record, props: {} }]} from={[]} />} />
+      <Route path="/page" element={<PageEmbeds host={home} hostNote="A-page" embeds={[{ name, record, props: {} }]} from={[]} opening="here" />} />
       <Route path="/v/:vault/a/:id" element={<Opened />} />
     </Routes>
   </MemoryRouter>,

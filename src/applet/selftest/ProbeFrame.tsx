@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { frameSrcDoc, useSealedFrame } from "../frame";
 import { CSP_META, NO_DEVICES } from "../srcdoc";
-import { hasProxyAnswered, PROXY_ANSWER_MS, proxyUnreachable } from "../sandboxTransport";
+import { hasProxyAnswered, proxyAnswerMs, proxyStageMaxMs, proxyUnreachable } from "../sandboxTransport";
 import { isNavProbe } from "./probe";
 import type { Router } from "../router";
 
@@ -13,12 +13,7 @@ export type ProbeOutcome = { report: unknown; violation: boolean };
 const TEST_HOOKS = import.meta.env.VITE_APPLET_TESTHOOKS === "1";
 const withoutCsp = (doc: string) => doc.replace(CSP_META, "");
 const NO_GRANT = {};
-type ProbeProps = { html: string; router: Router; nav: boolean; via?: string | null; onDone: (o: ProbeOutcome) => void };
-
-/** Total time the proxy gets on the main stage on its own clock (covers a late `px:load` plus every sequential check timeout in `PROBE_HTML`). */
-const PROXY_MAIN_MAX_MS = 30_000;
-/** Total time the proxy gets on a nav stage on its own clock (covers a late `px:load` plus the 2 s nav wait). */
-const PROXY_NAV_MAX_MS = 8_000;
+type ProbeProps = { html: string; router: Router; nav: boolean; via?: string | null; /** The proxy never took this document: called instead of `proxyUnreachable` (run.tsx, where the proxy is the only way). */ onSilent?: () => void; onDone: (o: ProbeOutcome) => void };
 
 /**
  * The self-test's frame: the same sealed host and srcdoc builder as the real
@@ -32,7 +27,7 @@ const PROXY_NAV_MAX_MS = 8_000;
  * the proxy has answered an earlier stage, silence on a later stage or after
  * `px:load` is bounded and recorded as a proxy failure.
  */
-export default function ProbeFrame({ html, router, nav, via = null, onDone }: ProbeProps) {
+export default function ProbeFrame({ html, router, nav, via = null, onSilent, onDone }: ProbeProps) {
   const srcDoc = useMemo(() => {
     const doc = frameSrcDoc(html);
     return TEST_HOOKS && (window as unknown as { __appletTest?: { stripCsp?: boolean } }).__appletTest?.stripCsp ? withoutCsp(doc) : doc;
@@ -41,8 +36,15 @@ export default function ProbeFrame({ html, router, nav, via = null, onDone }: Pr
   const done = useRef(false);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
+  const silentRef = useRef(onSilent);
+  silentRef.current = onSilent;
   const finish = (report: unknown) => { if (done.current) return; done.current = true; doneRef.current({ report, violation: violation.current }); };
-  const { frame, onLoad, fromFrame, srcDoc: liveDoc, src, answered } = useSealedFrame({ srcDoc, router, grant: NO_GRANT, via, onViolation: (blocked) => { if (isNavProbe(blocked)) violation.current = true; } });
+  const { frame, onLoad, fromFrame, srcDoc: liveDoc, src, answered } = useSealedFrame({ srcDoc, router, grant: NO_GRANT, via, onViolation: (blocked) => {
+    if (!isNavProbe(blocked)) return;
+    violation.current = true;
+    // through the proxy it is this frame's own (its proxy's page saw it), so the stage is decided; on the page it may be another's
+    if (nav && via) finish(null);
+  } });
 
   useEffect(() => {
     if (nav) return;
@@ -60,7 +62,7 @@ export default function ProbeFrame({ html, router, nav, via = null, onDone }: Pr
   const docIn = !via || answered;
   useEffect(() => {
     if (docIn) return;
-    const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, PROXY_ANSWER_MS);
+    const t = window.setTimeout(() => { if (silentRef.current) silentRef.current(); else if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, proxyAnswerMs());
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docIn]);
@@ -73,7 +75,7 @@ export default function ProbeFrame({ html, router, nav, via = null, onDone }: Pr
   // Bound the whole stage through the proxy even after `px:load` cancels PROXY_ANSWER_MS.
   useEffect(() => {
     if (!via) return;
-    const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, nav ? PROXY_NAV_MAX_MS : PROXY_MAIN_MAX_MS);
+    const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, proxyStageMaxMs(nav));
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [via, nav]);

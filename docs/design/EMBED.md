@@ -212,14 +212,14 @@ What it imports (components, two levels; its own files) is read and in its hash,
 
 ### A frame that tries to leave
 
-On the sandbox proxy path (in the native app, when `sandbox_origin` answers and this window's in-memory proxy self-test passed), each frame
+On the sandbox proxy path (in the native app when `sandbox_origin` answers, on the web when the build was told of a sandbox origin, and once this window's in-memory proxy self-test passed), each frame
 runs inside its own proxy page (`sandbox/sandbox.html`). The proxy observes `securitypolicyviolation` directly and relays
 it back wrapped with that frame's token, so a `frame-src` violation identifies the frame that navigated and stops only
 it ("«Events» tried to leave its sealed frame and was stopped"), with no second-`load` attribution or page-wide stop.
 
-On the `srcdoc` fallback path (the web build, when there is no sandbox origin, or when this window's proxy self-test
-has not passed, failed, or its `px:load` acknowledgement timed out), the shell's CSP (`frame-src about:`, in the native
-app also the sandbox proxy's one loopback origin) stops
+A web build told of a sandbox origin has no other path: an embed waits for the self-test, or is off. On the `srcdoc` path (when there is no sandbox origin, as on today's hosted web build, or, in the native app, when this window's proxy self-test
+has not passed, failed, or its `px:load` acknowledgement timed out), the shell's CSP (`frame-src about:`, and in the native
+app the sandbox proxy's one loopback origin) stops
 a frame navigating, and the page-level violation event can't say which frame tried. Each frame's element reports a
 `load` after its first; the frame whose element loaded again is the one that navigated, and only it is stopped
 ("«Events» tried to leave its sealed frame and was stopped"). When no single frame can be named (a webview that fires no
@@ -233,6 +233,12 @@ Parachute's own applets open beside a first start's self-test (T-476, 12-01); th
 pass. And on the `srcdoc` path in the native app, a frame that sends itself to the sandbox proxy's own address is not
 refused, so it is not named or stopped: it becomes the proxy's static page, which sends nothing on and gets no command
 (APPLET-ORIGIN.md). Inside the proxy, the proxy's own `frame-src about:` refuses that navigation too.
+
+A stopped embed stays stopped while its page is open, also when a self-test that fails takes it off the page and a later
+one that passes draws it again. Opening the page again (or its Stop, then Open), or the embed's own Revoke and then Allow, starts it.
+A stopped frame has no session with the shell. When none could be named, the page's embeds from someone else's
+vaults wait at Review from then on. A page left before the shell has said which of its frames tried (it
+waits 400 ms after the refusal) counts as stopped so too, whichever of them have loaded again by then.
 
 ### When it can't run
 
