@@ -16,7 +16,10 @@ const FILES: Record<string, string> = { "/sandbox.html": "sandbox.html", "/sandb
 export function askedPath(url: string | undefined): string | null {
   const asked = url ?? "/";
   if (!/^\/(?![/\\])/.test(asked)) return null;
-  try { const path = decodeURIComponent(new URL(`http://x${asked}`).pathname); return /^\/[/\\]|[/\\]\.\.?(?:[/\\]|$)/.test(path) ? null : path; } catch { return null; }
+  // judge the path as sent, not after URL normalization (which would fold `/%2Fa/../x` into `/x`)
+  const raw = asked.split(/[?#]/)[0];
+  if (/%2f|%5c/i.test(raw)) return null;
+  try { const path = decodeURIComponent(raw); return /^\/[/\\]|[/\\]\.\.?(?:[/\\]|$)/.test(path) ? null : path; } catch { return null; }
 }
 
 /** How many of the last requests it remembers. */
