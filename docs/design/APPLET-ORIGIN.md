@@ -29,7 +29,7 @@ Claims not confirmed from repo source, cargo-registry source, or a test run are 
 - `"frame-src": "about:"` (`src-tauri/tauri.conf.json:33`),
 - `"dangerousDisableAssetCspModification": ["script-src"]` (`src-tauri/tauri.conf.json:35-37`).
 
-The web build derives its `Content-Security-Policy` header from that same object via `hostedCsp()` (`src/shell/hostedPolicy.ts:13-16`, emitted into `dist/hosted.json` at `vite.config.ts:24`, sent by dev/preview at `vite.config.ts:17-19,105-106`).
+The web build derives its `Content-Security-Policy` header from that same object via `hostedCsp()` (`src/shell/hostedPolicy.ts:13-16`, emitted into `dist/hosted.json` by `hosted()` in `vite.config.ts`, which `vite preview` reads; the dev server sends `framing()`'s).
 
 `index.html:1-18` has no inline scripts (only `<script type="module" src="/src/main.tsx"></script>` at `index.html:16`). `'unsafe-inline'` and `dangerousDisableAssetCspModification: ["script-src"]` remain solely because every shell-owned frame runs in `<iframe sandbox="allow-scripts" srcdoc=...>` whose document inherits the shell's `script-src` before narrowing it with `<meta http-equiv="Content-Security-Policy">` (`src/shell/hostedPolicy.ts:4-5`, `src/shell/hostedPolicy.test.ts:18-20`, `docs/HOSTING.md:25-26`). Dropping `'unsafe-inline'`—or adding a script nonce/hash so CSP2+ ignores `'unsafe-inline'`—breaks every frame (`AUDIT-app-trust.md:15`).
 
