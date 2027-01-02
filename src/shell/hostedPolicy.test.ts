@@ -84,13 +84,86 @@ describe("the policy a web host sends with the app's page", () => {
   it("reads back what a build declares, and refuses what its page can't go by", () => {
     for (const sandbox of [null, told]) expect(readManifest(JSON.stringify(hostedManifest(app, sandbox)))).toEqual({ csp: hostedCsp(app, sandbox), sandbox });
     // the directives apart however they were joined, so what a preview adds finds its own
-    expect(readManifest(JSON.stringify({ csp: "script-src 'self' 'unsafe-inline';connect-src 'self' ;" })).csp).toBe("script-src 'self' 'unsafe-inline'; connect-src 'self'");
-    for (const m of [null, {}, { csp: null }, { csp: "" }, { csp: " ; " }, { csp: ["script-src 'self'"] }, { csp: "default-src 'self'" }, { csp: "script-src *; script-src 'self' 'unsafe-inline'" }, { csp: "script-src 'self' 'unsafe-inline', script-src *" }, { csp: "script-src 'self' 'unsafe-inline'; script-src-elem *" },
+    const packed = `${csp.replaceAll("; ", ";").replace("connect-src 'self' https: wss:", "connect-src 'self' ")} ;`;
+    expect(readManifest(JSON.stringify({ csp: packed })).csp).toBe(csp.replace("connect-src 'self' https: wss:", "connect-src 'self'"));
+    for (const m of [null, {}, { csp: null }, { csp: "" }, { csp: " ; " }, { csp: ["script-src 'self'"] }, { csp: "default-src 'self'" }, { csp: "script-src 'self' 'unsafe-inline'" }, { csp: "script-src 'self'", sandbox: told }, { csp: "script-src *; script-src 'self' 'unsafe-inline'" }, { csp: "script-src 'self' 'unsafe-inline', script-src *" }, { csp: "script-src 'self' 'unsafe-inline'; script-src-elem *" },
       // a policy and an origin that aren't one build's: its frames wouldn't run
       { csp: hostedCsp(app, told) }, { csp: hostedCsp(app, told), sandbox: "https://other.example" },
       { csp, sandbox: told }, { csp: hostedCsp(app, told), sandbox: `${told}/x` }, { csp: hostedCsp(app, told), sandbox: "" }, { csp: hostedCsp(app, told), sandbox: 1 }])
       expect(() => readManifest(JSON.stringify(m)), JSON.stringify(m)).toThrow();
     expect(() => readManifest("{")).toThrow();
+  });
+  describe("requires the app's own directives and pins frame-src to framing()", () => {
+    const headerOnly = ["frame-ancestors", "base-uri", "form-action", "object-src"];
+    const required = [...Object.keys(app), ...headerOnly];
+    const local = "http://127.0.0.1:4174";
+    const without = (policy: string, name: string) => policy.split("; ").filter((d) => !d.startsWith(`${name} `)).join("; ");
+    const setDir = (policy: string, name: string, value: string) => policy.split("; ").map((d) => (d.startsWith(`${name} `) ? `${name} ${value}` : d)).join("; ");
+
+    it("matches the app's own srcdoc frame-src and accepts a loopback sandbox origin manifest", () => {
+      expect(app["frame-src"]).toBe("about:");
+      expect(readManifest(JSON.stringify(hostedManifest(app, local)))).toEqual({ csp: hostedCsp(app, local), sandbox: local });
+    });
+    it.each(required.flatMap((name) => ([null, told] as const).map((sandbox) => ({ name, sandbox }))))(
+      "missing directive $name (sandbox: $sandbox)",
+      ({ name, sandbox }) => {
+        const base = hostedCsp(app, sandbox);
+        const re = name === "script-src" ? /script-src must be/ : new RegExp(`the policy has no ${name}$`);
+        expect(() => readManifest(JSON.stringify({ csp: without(base, name), ...(sandbox ? { sandbox } : {}) }))).toThrow(re);
+        expect(() => readManifest(JSON.stringify({ csp: setDir(base, name, ""), ...(sandbox ? { sandbox } : {}) }))).toThrow(re);
+        if (name in app) {
+          const { [name]: _, ...dropped } = app;
+          const buildRe = name === "frame-src" && sandbox ? /has no frame-src/ : re;
+          expect(() => hostedCsp(dropped, sandbox)).toThrow(buildRe);
+        } else {
+          expect(() => hostedCsp({ ...app, [name]: "" }, sandbox)).toThrow(re);
+        }
+      },
+    );
+    it.each([
+      { sandbox: null, frame: "about: https://evil.example" },
+      { sandbox: null, frame: "about: https://frames.example" },
+      { sandbox: null, frame: "about: data:" },
+      { sandbox: null, frame: "about: about:" },
+      { sandbox: null, frame: "https://frames.example" },
+      { sandbox: null, frame: "'none'" },
+      { sandbox: null, frame: "'self'" },
+      { sandbox: null, frame: "ABOUT:" },
+      { sandbox: told, frame: "about: https://frames.example https://evil.example" },
+      { sandbox: told, frame: "about: https://frames.example data:" },
+      { sandbox: told, frame: "about: https://frames.example about:" },
+      { sandbox: told, frame: "about: https://frames.example https://frames.example" },
+      { sandbox: told, frame: "about: https://frames.example/" },
+      { sandbox: told, frame: "https://frames.example about:" },
+      { sandbox: told, frame: "https://frames.example" },
+      { sandbox: told, frame: "about:" },
+      { sandbox: told, frame: "about: https://other.example" },
+      { sandbox: local, frame: "about: http://127.0.0.1:41740" },
+      { sandbox: local, frame: "about: http://localhost:4174" },
+    ])("rejects unexpected frame-src $frame (sandbox: $sandbox)", ({ sandbox, frame }) => {
+      const base = hostedCsp(app, sandbox);
+      expect(() => readManifest(JSON.stringify({ csp: setDir(base, "frame-src", frame), ...(sandbox ? { sandbox } : {}) }))).toThrow(/frame-src must be/);
+      if (frame !== "about:") expect(() => hostedCsp({ ...app, "frame-src": frame }, sandbox)).toThrow(/frame-src must be/);
+    });
+    it.each([
+      { sandbox: null, frame: "*" },
+      { sandbox: null, frame: "about: *" },
+      { sandbox: null, frame: "https://*" },
+      { sandbox: null, frame: "https://*.example" },
+      { sandbox: null, frame: "http://127.0.0.1:*" },
+      { sandbox: told, frame: "*" },
+      { sandbox: told, frame: "about: *" },
+      { sandbox: told, frame: "about: https://frames.example *" },
+      { sandbox: told, frame: "about: https://*" },
+      { sandbox: told, frame: "about: https://*.example" },
+      { sandbox: local, frame: "about: http://127.0.0.1:*" },
+    ])("rejects wildcard frame-src $frame (sandbox: $sandbox)", ({ sandbox, frame }) => {
+      const base = hostedCsp(app, sandbox);
+      expect(() => readManifest(JSON.stringify({ csp: setDir(base, "frame-src", frame), ...(sandbox ? { sandbox } : {}) }))).toThrow(/frame-src must be/);
+      if (frame === "http://127.0.0.1:*") expect(() => hostedCsp({ ...app, "frame-src": frame }, sandbox)).toThrow(/the policy has no frame-src/);
+      else if (frame === "about: http://127.0.0.1:*") expect(hostedCsp({ ...app, "frame-src": frame }, sandbox)).toContain(`; frame-src about: ${local};`);
+      else expect(() => hostedCsp({ ...app, "frame-src": frame }, sandbox)).toThrow(/frame-src must be/);
+    });
   });
   it("leaves the dev server's page its inline script (@vitejs/plugin-react's), and the unconfigured page as it is", () => {
     expect(framing(app, "https://frames.example")["script-src"]).toBe("'self' 'unsafe-inline'");

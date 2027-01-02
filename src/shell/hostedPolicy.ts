@@ -10,8 +10,14 @@ import { parseSandboxOrigin } from "../applet/sandboxOrigin";
 
 /** Sources that mean something only inside the shell. */
 const SHELL_ONLY = /^(?:tauri:|ipc:|http:\/\/ipc\.localhost|(?:http|ws):\/\/(?:localhost|127\.0\.0\.1):\*)$/;
+/** Directives the app's own policy (src-tauri/tauri.conf.json) sets; hostedPolicy.test.ts holds this to that file. */
+const APP_DIRECTIVES = ["default-src", "connect-src", "img-src", "media-src", "style-src", "script-src", "font-src", "frame-src"] as const;
 /** What a header adds: no page may frame the app, no base or form may point elsewhere, no plugins. */
 const HEADER_ONLY: Record<string, string> = { "frame-ancestors": "'none'", "base-uri": "'self'", "form-action": "'self'", "object-src": "'none'" };
+/** Every directive the built page's policy must carry, non-empty. */
+const REQUIRED_DIRECTIVES = [...APP_DIRECTIVES, ...Object.keys(HEADER_ONLY)];
+/** The app's own `frame-src` (src-tauri/tauri.conf.json): srcdoc frames only; hostedPolicy.test.ts holds this to that file. */
+const SRCDOC_FRAME_SRC = "about:";
 
 type Policy = Record<string, string>;
 
@@ -32,16 +38,21 @@ const sources = (value = "") => value.split(" ").filter(Boolean);
 /** A source counts in any case, as a browser reads it. */
 const has = (value: string | undefined, source: string) => sources(value).some((s) => s.toLowerCase() === source);
 
-/** `policy` if a built page can go by it, or an error: its own script runs, and its frames do, either as srcdoc (which needs
- *  inline script in the page too) or on the sandbox origin (and then the page runs none). So `script-src` is one of two values
- *  and nothing else: a nonce, a hash or 'strict-dynamic' would switch those sources off, and a host's address would add to them.
- *  Only `script-src` says so: -elem or -attr would decide instead of it. */
+/** `policy` if a built page can go by it, or an error: its own script runs, every directive the app's own policy sets is
+ *  present and non-empty, and its frames run either as srcdoc (which needs inline script in the page too) or on the sandbox
+ *  origin (and then the page runs none), with `frame-src` equal to what `framing()` produces for that build. So `script-src`
+ *  is one of two values and nothing else: a nonce, a hash or 'strict-dynamic' would switch those sources off, and a host's
+ *  address would add to them. Only `script-src` says so: -elem or -attr would decide instead of it. */
 function forPage(policy: Policy, sandbox: string | null): Policy {
   const instead = ["script-src-elem", "script-src-attr"].find((k) => k in policy);
   if (instead) throw new Error(`the policy has ${instead}, which would decide instead of script-src`);
   const needed = sandbox ? "'self'" : "'self' 'unsafe-inline'", script = sources(policy["script-src"]).join(" ");
   if (script.toLowerCase() !== needed) throw new Error(`the policy's script-src must be ${needed} when frames run ${sandbox ? `on ${sandbox}` : "as srcdoc"}, not ${JSON.stringify(script)}`);
-  if (sandbox && !has(policy["frame-src"], sandbox)) throw new Error(`the policy has no frame-src ${sandbox}, where frames run`);
+  const missing = REQUIRED_DIRECTIVES.find((k) => !sources(policy[k]).length);
+  if (missing) throw new Error(`the policy has no ${missing}`);
+  const expectedFrame = framing({ "frame-src": SRCDOC_FRAME_SRC }, sandbox)["frame-src"];
+  const frame = sources(policy["frame-src"]).join(" ");
+  if (frame !== expectedFrame) throw new Error(`the policy's frame-src must be ${expectedFrame} when frames run ${sandbox ? `on ${sandbox}` : "as srcdoc"}, not ${JSON.stringify(frame)}`);
   return policy;
 }
 
