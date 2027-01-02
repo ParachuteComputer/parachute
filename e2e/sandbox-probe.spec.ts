@@ -11,8 +11,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test";
+import { injectInline, RAN, REFUSED } from "./inlineScript";
 import { bindAvoidingPort, webPorts } from "./sandboxPort";
 import { sandboxHeaders } from "../src/applet/sandboxOrigin";
+import { previewCsp } from "../src/shell/hostedPolicy";
 
 const SANDBOX_DIR = join(import.meta.dirname, "..", "sandbox");
 const SANDBOX_HTML = readFileSync(join(SANDBOX_DIR, "sandbox.html"));
@@ -561,10 +563,14 @@ for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told o
   const own = webPorts(Number(new URL(upstream()).port))[kind], app = `http://localhost:${own.app}`;
   const csp = (await request.get(`${app}/`)).headers()["content-security-policy"];
   expect(csp).toContain(`frame-src about: ${own.sandbox}`);
+  // the built page runs no inline script; the dev server's needs one of its own (@vitejs/plugin-react)
+  expect(csp).toContain(kind === "preview" ? "; script-src 'self';" : "; script-src 'self' 'unsafe-inline';");
   if (kind === "preview") {
     const hosted = await (await request.get(`${app}/hosted.json`)).json() as { sandbox?: string; csp: string };
     expect(hosted.sandbox).toBe(own.sandbox);
     expect(hosted.csp).toContain(`frame-src about: ${own.sandbox};`);
+    expect(hosted.csp).toContain("; script-src 'self';");
+    expect(csp).toBe(previewCsp(hosted.csp));
   }
   // the proxy's page is its own origin's alone, and only this app's page may frame it
   const proxyPage = await request.get(`${own.sandbox}/sandbox.html`);
@@ -576,6 +582,8 @@ for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told o
   const held = new Promise<void>((ok) => { answers = ok; });
   await page.route(`${own.sandbox}/**`, async (r) => { await held; await r.continue(); });
   await watchSrcdoc(page);
+  const refusals: string[] = [];
+  page.on("console", (m) => { if (/Content Security Policy/.test(m.text()) && /script-src/.test(m.text())) refusals.push(m.text()); });
   await firstStart(page, app, null, false, "/applets");
   await mountFakeHub(page);
   // the app's own frame waits for the self-test, which runs there alone, and is drawn once it passes
@@ -601,6 +609,9 @@ for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told o
   await allowCard(page);
   await expect(page.getByText("This applet tried to leave its sealed frame and was stopped.")).toBeVisible({ timeout: 15_000 });
   expect(await srcdocs(page)).toEqual([]);
+  // nothing the app or its frames did needed an inline script in the page; one put there is refused
+  expect(refusals).toEqual([]);
+  expect(await injectInline(page)).toEqual(kind === "preview" ? REFUSED : RAN);
 });
 
 test("a built app told of a sandbox origin that doesn't answer draws no frame, srcdoc or other, says why, and carries on once it does", async ({ page }) => {
@@ -634,10 +645,14 @@ test("a built app told of a sandbox origin that doesn't answer draws no frame, s
 
 test("a built app not told of a sandbox origin keeps srcdoc, and its policy frames nothing else", async ({ page, request }) => {
   const app = upstream();
-  expect((await request.get(`${app}/`)).headers()["content-security-policy"]).toMatch(/frame-src about:(;|$)/);
+  const csp = (await request.get(`${app}/`)).headers()["content-security-policy"];
+  expect(csp).toMatch(/frame-src about:(;|$)/);
   const hosted = await (await request.get(`${app}/hosted.json`)).json() as { sandbox?: string; csp: string };
   expect(hosted).not.toHaveProperty("sandbox");
   expect(hosted.csp).toContain("frame-src about:;");
+  // its srcdoc frames inherit the page's policy, so the page still runs an inline script
+  expect(hosted.csp).toContain("; script-src 'self' 'unsafe-inline';");
+  expect(csp).toBe(previewCsp(hosted.csp));
   await firstStart(page, app, null);
   await mountFakeHub(page);
   const r = await run(page);
@@ -651,4 +666,5 @@ test("a built app not told of a sandbox origin keeps srcdoc, and its policy fram
   await expect(frame).toBeVisible({ timeout: 15_000 });
   expect(await frame.evaluate((el) => [el.getAttribute("src"), el.hasAttribute("srcdoc")])).toEqual([null, true]);
   await expect(page.frameLocator('iframe.applet-frame[title="Host"]').getByText("HOST_OK")).toBeVisible({ timeout: 15_000 });
+  expect(await injectInline(page)).toEqual(RAN);
 });

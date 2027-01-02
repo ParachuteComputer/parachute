@@ -8,6 +8,7 @@
 import { expect, test, type Frame, type Page } from "./test";
 import { startCloudDoor, type CloudDoor } from "./cloudDoor";
 import { VAULT } from "./hub";
+import { injectInline, RAN, REFUSED } from "./inlineScript";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -118,6 +119,15 @@ test("a hostile frame reads no token and reaches nothing of the shell's", async 
   expect(answers["defaults.set"].error).toBeTruthy();
   expect(await page.evaluate(() => localStorage.getItem("parachute.openwith.v1"))).toBeNull();
   expect((await stored(page)).grants).toBe(before.grants);
+});
+
+test(`an inline script put into the app's own page ${proxied ? "is refused" : "runs (its srcdoc frames inherit the page's policy)"}`, async ({ page }) => {
+  const sent = (await page.request.get(at("/"))).headers()["content-security-policy"];
+  const hosted = await (await page.request.get(at("/hosted.json"))).json() as { csp: string };
+  for (const csp of [sent, hosted.csp]) expect(csp).toContain(proxied ? "; script-src 'self';" : "; script-src 'self' 'unsafe-inline';");
+  await open(page);
+  await expect(ui(page).getByRole("list", { name: "Notes" })).toBeVisible();
+  expect(await injectInline(page)).toEqual(proxied ? REFUSED : RAN);
 });
 
 test("a hostile frame can't approve an applet, or start one the person allowed", async ({ page }) => {

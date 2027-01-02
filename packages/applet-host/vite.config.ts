@@ -5,14 +5,15 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, type Plugin, type PluginOption } from "vite";
-import app from "../../vite.config";
+import { defineConfig, type Plugin } from "vite";
+import { appConfig } from "../../vite.config";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const pkg = JSON.parse(readFileSync(here("./package.json"), "utf8")) as { version: string };
 const out = here("./dist");
+const app = appConfig(null);
 // the app's kit plugins, by name (virtual:react-kit, virtual:vault-client-kit, virtual:react-note-kit, virtual:yaml-kit, virtual:frame-kit)
-const kits = ((app as { plugins?: PluginOption[] }).plugins ?? []).flat().filter((p): p is Plugin => !!p && typeof p === "object" && "name" in p && String(p.name).startsWith("virtual:"));
+const kits = (app.plugins ?? []).flat().filter((p): p is Plugin => !!p && typeof p === "object" && "name" in p && String(p.name).startsWith("virtual:"));
 
 // after Vite has written the build (so every chunk is final), fold the scripts and styles into the page, one file
 const oneFile = (): Plugin => ({

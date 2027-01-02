@@ -1,5 +1,5 @@
 // What stands in for a hash-locked page policy where the app is served on the web (shell/hostedPolicy.ts): the page's
-// `script-src` keeps 'unsafe-inline' because applet frames need it, so nothing the page itself draws may ever be HTML
+// `script-src` keeps 'unsafe-inline' where applet frames are srcdoc (every build not told of a sandbox origin), so nothing the page itself draws may ever be HTML
 // from a vault or a hub, and no frame may share the page's origin. Both are held here, over the source as written:
 // a change that adds an HTML sink or loosens a frame's sandbox fails, and is then argued for on purpose.
 import { readdirSync, readFileSync, statSync } from "node:fs";

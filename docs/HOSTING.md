@@ -23,7 +23,8 @@ link), and the sign-in is kept in the browser's storage for that address.
 3. **Send the policy in `dist/hosted.json`** (`csp`) as `Content-Security-Policy` with the page. It is the app's own
    policy (`src-tauri/tauri.conf.json`) without the shell's sources, plus `frame-ancestors`, `base-uri`, `form-action`
    and `object-src` (`src/shell/hostedPolicy.ts`). Two lines matter: applets run in srcdoc frames that inherit the
-   page's policy before their own narrows it, so `script-src` keeps `'unsafe-inline'`; and `frame-src about:` keeps a
+   page's policy before their own narrows it, so `script-src` keeps `'unsafe-inline'` (a build told of a sandbox origin
+   has no srcdoc frame, and drops it); and `frame-src about:` keeps a
    frame from being sent anywhere (a build told of a sandbox origin names that one too, below). A host should refuse a build whose policy it hasn't read (Cloud's build does).
 4. **Say which Parachute it is**, on the same origin: `/.well-known/parachute-account`, as a hub answers it (JSON with
    its `issuer`). The app reads it once a tab (`src/vault/hosted.ts`) and then:
@@ -46,7 +47,8 @@ hosted app's caches (`parachute-app`, whose worker answered every page load from
 loads those tabs again from the network. `dist/manifest.webmanifest` and `dist/icons/` make the page a Home Screen app
 (on an iPhone the only way Safari offers notifications).
 
-**What the policy leans on.** With `'unsafe-inline'` on the page, an injected script would run. So the page itself
+**What the policy leans on.** With `'unsafe-inline'` on the page, an injected script would run (a build told of a
+sandbox origin refuses it). So the page itself
 draws no HTML from a vault or a hub (everything such is drawn inside a sealed frame), and every frame is
 `sandbox="allow-scripts"` alone. `src/shell/pageSeal.test.ts` holds both over the source.
 
@@ -94,15 +96,19 @@ Deploy the origin first, then the build that names it.
    No `X-Frame-Options`: the app's page must be able to frame it. `sandboxHeaders` (`src/applet/sandboxOrigin.ts`) gives
    the same headers.
 4. **Build with it**: `PARACHUTE_SANDBOX_ORIGIN=https://<the sandbox origin> npm run build` (the origin alone, no path; the build
-   stops on anything else). `dist/hosted.json` then has it as `sandbox`, and in the `csp`'s `frame-src`. A host that
-   checks the policy must be told to accept that.
+   stops on anything else). `dist/hosted.json` then has it as `sandbox`, and in the `csp`'s `frame-src`; and the
+   `csp`'s `script-src` is `'self'` alone, so the page runs no inline script: a host must add none to it (analytics, a
+   banner). A host that checks the policy must be told to accept both.
 5. **Check it**: sign in, wait for the self-test, open an applet: its iframe's `src` is on the sandbox origin.
 
-To turn it off, build without the variable: every frame is srcdoc again. The page's policy keeps `'unsafe-inline'` for now
-either way (APPLET-ORIGIN.md PR 4).
+To turn it off, build without the variable: every frame is srcdoc again, and the page's `script-src` has
+`'unsafe-inline'` back (docs/design/PR4-UNSAFE-INLINE.md).
 
 On this machine the dev and preview servers serve the proxy themselves when the origin is `http://127.0.0.1:<port>`:
-`PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:1421 npm run dev`. For a preview, give `vite preview` the same variable as the build.
+`PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:1421 npm run dev`. A preview never reads the variable: `vite preview` takes the
+origin and the policy from the build's `hosted.json`, and adds only that the page may reach a hub on this machine. It reads
+that file once, as it starts, and doesn't start without a usable one: **after a rebuild, start the preview again**. It refuses a `hosted.json` that is a link; the build folder itself is trusted, and on Windows (no `O_NOFOLLOW`) a link swapped in between the check and the open isn't caught, so preview only builds you trust. The dev server's policy keeps `'unsafe-inline'`
+for scripts, because `@vitejs/plugin-react` puts an inline script in its page.
 Never deploy a build made with a `127.0.0.1` origin.
 
 ## Links a host may send people to
@@ -130,7 +136,8 @@ no refusal in the console, a reload on an applet's and a note's address, and the
 shows (its consent page naming Parachute, vaults on a host apart from the sign-in) is walked on Cloud's staging.
 
 The sandbox origin: `playwright.sandbox.config.ts` runs applets through it on a built app and on the dev server, with it
-not answering (no frame is drawn), and on a build not told of one; `e2e/hostile.spec.ts` runs a hostile frame both ways, the second on a stand-in host with a sandbox origin
+not answering (no frame is drawn), and on a build not told of one, and puts an inline script into each page (refused only
+on the built app told of an origin); `e2e/hostile.spec.ts` runs a hostile frame both ways, the second on a stand-in host with a sandbox origin
 beside it.
 
 ## Not yet
