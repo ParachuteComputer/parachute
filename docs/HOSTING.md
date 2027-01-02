@@ -107,7 +107,7 @@ To turn it off, build without the variable: every frame is srcdoc again, and the
 On this machine the dev and preview servers serve the proxy themselves when the origin is `http://127.0.0.1:<port>`:
 `PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:1421 npm run dev`. A preview never reads the variable: `vite preview` takes the
 origin and the policy from the build's `hosted.json`, and adds only that the page may reach a hub on this machine. It reads
-that file once, as it starts, and doesn't start without a usable one: **after a rebuild, start the preview again**. The dev server's policy keeps `'unsafe-inline'`
+that file once, as it starts, and doesn't start without a usable one: **after a rebuild, start the preview again**. It refuses a `hosted.json` that is a link; the build folder itself is trusted, and on Windows (no `O_NOFOLLOW`) a link swapped in between the check and the open isn't caught, so preview only builds you trust. The dev server's policy keeps `'unsafe-inline'`
 for scripts, because `@vitejs/plugin-react` puts an inline script in its page.
 Never deploy a build made with a `127.0.0.1` origin.
 
