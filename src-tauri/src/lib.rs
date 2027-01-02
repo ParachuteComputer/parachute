@@ -175,11 +175,12 @@ impl SandboxState {
 
 /// The proxy's origin under `tauri dev`, as Vite's dev server was told it (scripts/dev-shell.mjs): `told`
 /// (PARACHUTE_SANDBOX_ORIGIN) when set, else dev-sandbox-origin.txt's. Only one on this machine: Vite serves no other, and
-/// the page takes no other from the shell.
+/// the page takes no other from the shell. Nor :80, which an origin doesn't name, or the self-test's own port: Vite
+/// refuses both (src/applet/sandboxOrigin.ts `parseSandboxOrigin`).
 fn dev_sandbox_origin(told: Option<String>) -> Option<String> {
     let origin = told.filter(|o| !o.is_empty()).unwrap_or_else(|| include_str!("../dev-sandbox-origin.txt").trim().to_string());
     let port = origin.strip_prefix("http://127.0.0.1:")?.parse::<u16>().ok()?;
-    (port != 0 && origin == format!("http://127.0.0.1:{port}")).then_some(origin)
+    (![0, 80, sandbox_server::NAV_PROBE_PORT].contains(&port) && origin == format!("http://127.0.0.1:{port}")).then_some(origin)
 }
 
 /// Starts the sandbox proxy on `127.0.0.1:0` for the app's own origin (its `frame-ancestors`), and lets the app's page
@@ -684,15 +685,18 @@ mod tests {
         assert_eq!(dev_sandbox_origin(None).as_deref(), Some("http://127.0.0.1:1421"));
         assert_eq!(named("").as_deref(), Some("http://127.0.0.1:1421"), "empty is unset, as it is to Vite");
         assert_eq!(named("http://127.0.0.1:4174").as_deref(), Some("http://127.0.0.1:4174"));
-        for other in ["https://frames.example", "http://localhost:1421", "http://127.0.0.1", "http://127.0.0.1:0", "http://127.0.0.1:99999",
+        for other in ["https://frames.example", "http://localhost:1421", "http://127.0.0.1", "http://127.0.0.1:0", "http://127.0.0.1:80",
+            "http://127.0.0.1:59999", "http://127.0.0.1:99999",
             "http://127.0.0.1:+1421", "http://127.0.0.1:1421/", "http://127.0.0.1:1421 https://evil.example"] {
             assert_eq!(named(other), None, "{other}");
         }
         assert!(tauri::is_dev(), "a test build is a dev one");
         let mut context = context::<tauri::test::MockRuntime>();
         let before = context.config().app.security.csp.clone();
-        let SandboxState::Dev(origin) = start_sandbox(&mut context) else { panic!("the dev shell starts no server of its own") };
-        assert_eq!(Some(origin), dev_sandbox_origin(std::env::var("PARACHUTE_SANDBOX_ORIGIN").ok()));
+        let sandbox = start_sandbox(&mut context);
+        assert!(!matches!(sandbox, SandboxState::Own(_)), "the dev shell starts no server of its own");
+        // whatever this test's own environment says, a remote origin (a web build's) included
+        assert_eq!(sandbox.origin(), dev_sandbox_origin(std::env::var("PARACHUTE_SANDBOX_ORIGIN").ok()).as_deref());
         assert_eq!(context.config().app.security.csp, before);
     }
 

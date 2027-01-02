@@ -8,7 +8,7 @@ and Windows commands below were written from the repo's scripts and not run.
 | Platform | The page's origin | Status | Runs on the Linux box (Spark)? |
 | --- | --- | --- | --- |
 | Linux WebKitGTK 2.54.1, built app | `tauri://localhost` | **passed** 2027-01-02, `sandbox-smoke.mjs built` | yes |
-| Linux WebKitGTK 2.54.1, `tauri dev` | `http://localhost:1420` | **passed** 2027-01-02, `sandbox-smoke.mjs dev` (one note below) | yes |
+| Linux WebKitGTK 2.54.1, `tauri dev` | `http://localhost:1420` | **passed** 2027-01-02, `sandbox-smoke.mjs dev` | yes |
 | Chromium, web build and dev server | `http://localhost:<port>` | `playwright.sandbox.config.ts` | yes |
 | Android WebView | `https://tauri.localhost` | not run | on the host, in the Cuttlefish phone (`scripts/android-drive.sh`); not inside an mts worker's sandbox, which has no `~/Android`, SDK or Java, and can't start podman |
 | macOS WKWebView | `tauri://localhost` | not run | no: a Mac, or `mac.yml`'s runner |
@@ -19,7 +19,8 @@ and Windows commands below were written from the repo's scripts and not run.
 
 `scripts/sandbox-smoke.mjs` starts the real shell on the app's own page with one script added
 (`scripts/sandbox-smoke.vite.ts`). It keeps a vault record at an address that can't resolve, lets the self-test run, opens
-Parts, and reports every frame to `127.0.0.1:1422`. No hub and no sign-in.
+Parts, and reports every frame to `127.0.0.1:1422`. No hub and no sign-in. Each run has a token of its own, which the page is
+built with: a report without it changes nothing, and a malformed one or one over 64 KB fails the run.
 
 ```sh
 node scripts/sandbox-smoke.mjs built   # a debug build on the release protocol: this is the one that counts for slice 4
@@ -32,15 +33,15 @@ It passes when all of these hold, and otherwise says which didn't:
 2. the self-test's kept result is `sealed` (or `approved-code`: only WebRTC is open);
 3. all five stages ran in a frame at `http://127.0.0.1:<port>/sandbox.html`, and the proxy answered each (`px:ack`);
 4. the proxy refused all four navigations (`px:violation`);
-5. Parts, a real applet frame, loaded there, said it drew, and never had a `srcdoc`.
+5. Parts, a real applet frame, loaded there, said it drew, never said it stopped, and never had a `srcdoc`.
 
 It needs a display. On a machine without one, run it in a headless compositor (`WLR_BACKENDS=headless sway`) or under
 `xvfb-run`. On Linux the app gets a throwaway home and no D-Bus, so the real app's data and keyring are untouched. macOS and
 Windows keep both by the program's name, so there it runs only in CI or with `SMOKE_TEST_ACCOUNT=yes`, on a test account.
 
-**The note on dev:** applets written as TSX, Parts among them, stop on the dev server with or without the proxy. Vite's
-inner kit builds inherit `NODE_ENV=development`, and the kit then calls `jsxDEV`, which React's production build doesn't
-have. The check says so and judges the proxy alone. HTML applets run (`e2e/sandbox-probe.spec.ts`, "the dev server …").
+The page changes nothing in a browser tab on the same address, and clears nothing anywhere: where the app already has a vault
+of its own, the check says so and fails. `SMOKE_MINUTES` (45) is for the whole run, the build in it; whatever it started is
+stopped at the end.
 
 **`tauri android dev` and `tauri ios dev`** don't pass the computer's environment to the app, so leave `PARACHUTE_SANDBOX_ORIGIN`
 unset there. An Android phone also needs `adb reverse tcp:1421 tcp:1421`. Neither has been run.
@@ -51,6 +52,7 @@ Oldest Android is API 26; its WebView updates apart from it. Run it on the oldes
 Write down `adb shell dumpsys webviewupdate`.
 
 ```sh
+export SMOKE_TOKEN=$(openssl rand -hex 16)   # the build and `wait` need the same one
 npx tauri android build --debug --apk --target aarch64 --config "$(node scripts/sandbox-smoke.mjs config)"
 adb reverse tcp:1422 tcp:1422
 adb install -r <the APK it names>           # a test phone: it is the app's own package
@@ -96,6 +98,7 @@ If ATS refuses, the narrow fix to try is `NSAllowsLocalNetworking` in `Info.plis
 The simulator shares the Mac's loopback, so the smoke's report gets out:
 
 ```sh
+export SMOKE_TOKEN=$(openssl rand -hex 16)   # the build and `wait` need the same one
 npx tauri ios build --debug --target aarch64-sim --ci --config "$(node scripts/sandbox-smoke.mjs config)"
 xcrun simctl install booted <Parachute.app>
 node scripts/sandbox-smoke.mjs wait &
