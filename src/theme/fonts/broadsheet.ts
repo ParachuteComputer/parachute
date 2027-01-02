@@ -1,6 +1,6 @@
 // Per-Look font chunk: Broadsheet (Fable §4.1), loaded only when Broadsheet is drawn or previewed (`loadLookFonts`).
 // Instrument Serif for its big heads (Latin, 400 roman and italic, Google Fonts v5) and Newsreader for reading (weights
-// 200–800, roman and italic, v26); its sans is the carried Instrument Sans (`FONTS_CSS`). All SIL OFL 1.1
+// 200–800, roman and italic, v26); its sans is the carried Instrument Sans (`../fonts.css` / `FONTS_CSS`). All SIL OFL 1.1
 // (public/licenses/).
 import instrumentSerif from "./instrument-serif.woff2?inline";
 import instrumentSerifItalic from "./instrument-serif-italic.woff2?inline";

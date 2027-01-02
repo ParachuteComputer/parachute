@@ -1,6 +1,7 @@
 // Per-Look font chunk: Paper (Fable §4.1).
 // Uses Parachute's three core carried faces (Fraunces, Literata, Instrument Sans), which are always loaded
-// in the shell (`FONTS_CSS` in `../fonts.ts`) because safety surfaces use them too.
+// in the shell (`../fonts.css`, imported by `src/main.tsx`) and frames (`FONTS_CSS` in `../fonts.ts`) because safety
+// surfaces use them too.
 import type { LookFontChunk } from "../fonts";
 
 export const chunk: LookFontChunk = {

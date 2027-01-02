@@ -363,9 +363,12 @@ describe("theme resolution precedence & device overrides", () => {
     document.head.innerHTML = "";
     seedHome({ personalTheme: hostile, bundle: { contract: 1, id: "h", name: "H", sources: [], theme: hostile } });
     applyToDocument();
-    // the shell's own style elements, and nothing else
-    expect([...document.querySelectorAll("style, link[rel=stylesheet]")].map((e) => e.id).sort()).toEqual(["pa-fonts", "pa-motion"]);
-    expect(document.getElementById("pa-motion")!.textContent).toBe(MOTION_CSS);
+    // the shell adds no <style>, and under Paper no <link> (motion.css and fonts.css are static imports in src/main.tsx)
+    expect([...document.querySelectorAll("style, link[rel=stylesheet]")].map((e) => e.id)).toEqual([]);
+    // and src/theme/motion.css matches MOTION_CSS (used inside frames) exactly
+    const norm = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s*([{:;,}])\s*/g, "$1").replace(/\s+/g, " ").trim();
+    const motionCss = readFileSync(join(process.cwd(), "src", "theme", "motion.css"), "utf8");
+    expect(norm(motionCss)).toBe(norm(MOTION_CSS));
     // every custom property on <html>: a value made here (the type steps, the texture's tile) or one with no way out
     const st = document.documentElement.style;
     for (let i = 0; i < st.length; i++) {

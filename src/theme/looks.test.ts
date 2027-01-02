@@ -45,6 +45,7 @@ import {
 } from "./materials";
 import {
   FACE_MAX_BYTES,
+  FONTS_CSS,
   _resetLookFontsForTest,
   faceCssRule,
   fontsFor,
@@ -446,6 +447,48 @@ describe("Bundled Look faces (SIL OFL 1.1, T-1256)", () => {
     expect(fontsFor(tokens("ink"), { files: false })).not.toContain("data:font/woff2");
     expect(lookFacesFor(tokens("paper"))).toBe("");
     expect(lookFacesFor(tokens("gallery")).length).toBe(lookFontsCss("gallery").length);
+  });
+
+  it("static shell font sheets (fonts.css and fonts/<look>.css) match FONTS_CSS and the Look chunks", async () => {
+    // Expand @import rules in a CSS file under dir, matching what Vite bundles into each chunk.
+    const expandCss = (file: string): string => {
+      const dir = join(file, "..");
+      const raw = readFileSync(file, "utf8");
+      return raw.replace(/@import\s+"([^"]+)";/g, (_m, rel: string) => expandCss(join(dir, rel)));
+    };
+    const normFaces = (css: string) =>
+      [...css.matchAll(/@font-face\s*\{([^}]+)\}/g)]
+        .map((m) => m[1].replace(/\s*([:;,{])\s*/g, "$1").replace(/src:url\([^)]+\)/g, "src:URL").replace(/;$/, "").trim())
+        .sort();
+    const oflNotices = (css: string) => [...css.matchAll(/\/\*[^*]*SIL Open Font License 1\.1[^*]*\*\//g)].map((m) => m[0].replace("/*!", "/*").replace(/\s+/g, " ").trim()); // (`!` keeps it in the built sheet)
+    const checkUrls = (file: string) => {
+      const expanded = expandCss(file);
+      // (`?inline`: a face in the sheet itself is there offline, and in a frame's first paint, before any text drew it)
+      for (const m of expanded.matchAll(/src:\s*url\("([^"]+)"\)/g)) {
+        expect(m[1], file).toMatch(/\.woff2\?inline$/);
+        const woff = join(file, "..", m[1].replace("?inline", ""));
+        expect(isValidWoff2(new Uint8Array(readFileSync(woff))), `${file} -> ${m[1]}`).toBe(true);
+      }
+      return expanded;
+    };
+
+    const coreFile = join(process.cwd(), "src", "theme", "fonts.css");
+    const coreCss = checkUrls(coreFile);
+    expect(coreCss).toContain("/*! Literata: Copyright"); // (the minifier drops a notice without the `!`)
+    expect(normFaces(coreCss)).toEqual(normFaces(FONTS_CSS));
+    expect(oflNotices(coreCss)[0]).toBe(oflNotices(FONTS_CSS)[0]);
+
+    for (const id of PALETTE_NAMES) {
+      if (id === "paper") continue;
+      const c = await loadLookFonts(id);
+      const lookFile = join(FONT_DIR, `${id}.css`);
+      const lookCss = checkUrls(lookFile);
+      expect(normFaces(lookCss), id).toEqual(normFaces(c.css));
+      for (const n of oflNotices(c.css)) {
+        expect(oflNotices(lookCss), id).toContain(n);
+        expect(lookCss, id).toContain(n.replace("/*", "/*!"));
+      }
+    }
   });
 });
 

@@ -23,7 +23,6 @@ import { openBundleNow, subscribeSettings } from "../shell/homeSettings";
 import { registerVaultForgetter } from "../vault/forget";
 import {
   DEFAULT_THEME,
-  MOTION_CSS,
   PALETTE_NAMES,
   SAFE_TOKEN_KEYS,
   SPACE,
@@ -57,7 +56,8 @@ import {
   type TypeStep,
   typeStepCss,
 } from "./theme";
-import { FONTS_CSS, loadLookFonts, loadedLookFonts, lookFacesFor } from "./fonts";
+import { loadLookFonts, loadedLookFonts, lookFacesFor } from "./fonts";
+import { linkLookSheet } from "./lookSheets";
 import { paletteOf } from "./looks";
 import {
   LOOK_TAG,
@@ -311,6 +311,7 @@ export function startPreview(spec: { name: string; raw: Record<string, unknown>;
   const sheet = spec.sheet ?? (spec.body ? sheetSourceOf(spec.body) : "");
   preview = { name: spec.name, raw, theme, showing: "preview", source: spec.source, sheet, ...(spec.body ? { body: spec.body } : {}), ...(spec.noteId ? { noteId: spec.noteId } : {}), vault: homeVault()?.key ?? null, seq: ++previewSeq };
   if (spec.noteId) dismissOfferedLook(spec.noteId);
+  appliedCss = ""; // (a tap on the Look already on asks again for faces that failed to load)
   bump();
 }
 
@@ -478,8 +479,10 @@ export const tokensNow = (): Tokens => tokensOf(effectiveThemeNow(), !!darkQuery
  *  applet's screen) hold these beside the carried ones; a change is a `fonts` event to a frame. */
 export const lookFontsNow = (): string => lookFacesFor(cssOf(tokensNow()));
 
-/** Load every bundled Look's faces (Settings → Look: each tile is drawn in its Look's own), into the shell's document. */
+/** Load every bundled Look's faces (Settings → Look: each tile is drawn in its Look's own): its sheet into the shell's
+ *  document, and its chunk for the sealed frames, so a tap on a tile reaches them at once, offline too. */
 export function loadEveryLookFonts(): void {
+  PALETTE_NAMES.forEach(linkLookSheet);
   // the ones that load are drawn, whichever doesn't (offline, a build gone)
   void Promise.allSettled(PALETTE_NAMES.map((id) => loadLookFonts(id))).then(() => bump());
 }
@@ -563,8 +566,7 @@ export function applyToDocument() {
   const t = tokensNow();
   const safe = safeTokensNow(t);
   const pal = paletteOf(effectiveThemeNow());
-  // the Looks' own faces in the shell: every chunk loaded (the drawn Look's, and each one Settings → Look shows), keyed
-  // by which are loaded rather than by their ~MB of text
+  // the Looks' faces for the frames, keyed by which chunks are loaded rather than by their ~MB of text
   const looksLoaded = loadedLookFonts().join(",");
   const css = JSON.stringify([now.from, t, safe, looksLoaded]);
   if (css === appliedCss) return;
@@ -577,30 +579,9 @@ export function applyToDocument() {
   for (const [k, v] of Object.entries(SPACE)) s.setProperty(`--${k}`, `${v}px`);
   s.setProperty("--row", "calc(var(--size) * 3.5)");
   s.setProperty("color-scheme", t.scheme);
-  // motion curves & 4 canonical timing tokens (+ compat aliases), once
-  if (!document.getElementById("pa-motion")) {
-    const m = document.createElement("style");
-    m.id = "pa-motion";
-    m.textContent = MOTION_CSS;
-    document.head.appendChild(m);
-  }
-  // the faces the app carries (fonts.ts), once
-  if (!document.getElementById("pa-fonts")) {
-    const f = document.createElement("style");
-    f.id = "pa-fonts";
-    f.textContent = FONTS_CSS;
-    document.head.appendChild(f);
-  }
-  // the Looks' own faces (their lazy chunks, once loaded; none for Paper, so no extra <style>)
-  const lookCss = looksLoaded ? lookFacesFor() : "";
-  const existingLookFonts = document.getElementById("pa-look-fonts");
-  if (lookCss) {
-    const lf = existingLookFonts ?? Object.assign(document.createElement("style"), { id: "pa-look-fonts" });
-    if (lf.textContent !== lookCss) lf.textContent = lookCss;
-    if (!existingLookFonts) document.head.appendChild(lf);
-  } else if (existingLookFonts) {
-    existingLookFonts.remove();
-  }
+  // The shell has no inline <style>: its motion and core faces are static sheets (motion.css, fonts.css, src/main.tsx).
+  // Bumping when the chunk resolves lets sealed frames (FrameHost, AppletFrame) pick up the Look's data: URL faces.
+  linkLookSheet(pal);
   void loadLookFonts(pal).then(() => { if (loadedLookFonts().join(",") !== looksLoaded) bump(); }, () => {});
   document.documentElement.dataset.motion = t.motion;
   document.documentElement.dataset.hour = t.hour;

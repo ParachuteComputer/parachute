@@ -1,5 +1,6 @@
 // Each bundled Look draws in its own faces (T-1256, docs/LOOK.md): a tap on a Look loads its chunk, and the shell and a
-// sealed frame already running (the frame, an applet's screen) draw in its families, from data: URLs: nothing is fetched.
+// sealed frame already running (the frame, an applet's screen) draw in its families, from data: URLs (the shell's are in
+// the Look's stylesheet): no font is fetched.
 import { expect, test, type Frame, type Page } from "./test";
 import { VAULT } from "./hub";
 

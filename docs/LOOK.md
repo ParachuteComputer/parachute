@@ -34,12 +34,13 @@ Older Parachute apps that do not know `palette` draw each new Look in its nearer
 for Gallery and Broadsheet) and preserve `palette` across unrelated dial edits. If an older app changes `look` to the
 other base family, `look` wins over `palette`.
 
-Each Look carries its own faces (SIL OFL 1.1, Latin, about 540 KB for all four Looks; licences in `public/licenses/`,
-sources in its README). They sit in a chunk per Look (`src/theme/fonts/<look>.ts`), loaded only when that Look is drawn
-or previewed, and work offline: nothing is fetched. The shell, the frame, its Bar and each applet's screen get them as
-`data:` URLs, and a frame already running is sent them when the Look changes. Paper has no chunk of its own: its faces
-are the three the app always carries (Fraunces, Literata, Instrument Sans), which the safety surfaces use whatever the
-Look.
+Each Look carries its own faces (SIL OFL 1.1, Latin, about 540 KB of font files for all four Looks; licences in `public/licenses/`,
+sources in its README). They sit in two chunks per Look (`src/theme/fonts/<look>.css` for the shell, `src/theme/fonts/<look>.ts`
+for sealed frames), loaded only when that Look is drawn or previewed, and work offline from then on: each face is a
+`data:` URL inside both (so each is downloaded twice, a third larger), and no font is fetched on its own. The shell links its sheet from `'self'`; the frame, its
+Bar and each applet's screen carry the faces in their own document, and a frame already running is sent them when the
+Look changes. Paper has no chunk of its own: its faces are the three the app always carries (Fraunces, Literata,
+Instrument Sans), which the safety surfaces use whatever the Look.
 
 ## Saved Looks (`Parachute/Looks/`), Preview · Keep & `Previous`
 

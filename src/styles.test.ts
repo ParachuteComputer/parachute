@@ -160,7 +160,7 @@ const cssFiles = () => ["src", "applets", "packages"].flatMap((d) =>
     .map((f) => `${d}/${f}`));
 
 describe("the stylesheets", () => {
-  for (const f of ["src/styles.css", "src/kit/base.css", "src/kit/parts.css", "packages/surface-render/rich-notes-kit.css"]) it(`${f} parses with no warnings`, () => {
+  for (const f of ["src/styles.css", "src/theme/motion.css", "src/theme/fonts.css", "src/theme/fonts/ink.css", "src/theme/fonts/studio.css", "src/theme/fonts/gallery.css", "src/theme/fonts/broadsheet.css", "src/kit/base.css", "src/kit/parts.css", "packages/surface-render/rich-notes-kit.css"]) it(`${f} parses with no warnings`, () => {
     expect(transformSync(readFileSync(f, "utf8"), { loader: "css" }).warnings.map((w) => `${w.location?.line}: ${w.text}`)).toEqual([]);
   });
 
