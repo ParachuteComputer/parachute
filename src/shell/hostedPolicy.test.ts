@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { hostedCsp, hostedManifest } from "./hostedPolicy";
+import { builtPage, framing, hostedCsp, hostedManifest } from "./hostedPolicy";
 import { FRAME_DOC_CSP } from "./frameDoc";
 
 const app = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).app.security.csp as Record<string, string>;
@@ -37,12 +37,31 @@ describe("the policy a web host sends with the app's page", () => {
     expect(m.spa).not.toContain("/vault");
     expect(m.csp).toBe(csp);
   });
-  it("frames a sandbox origin only when the build was told of one, and changes nothing else", () => {
+  it("frames a sandbox origin only when the build was told of one, runs no inline script then, and changes nothing else", () => {
     const told = hostedManifest(app, "https://frames.example");
     expect(told.sandbox).toBe("https://frames.example");
-    expect(told.csp).toBe(csp.replace("frame-src about:", "frame-src about: https://frames.example"));
+    expect(told.csp).toBe(csp.replace("frame-src about:", "frame-src about: https://frames.example").replace("script-src 'self' 'unsafe-inline'", "script-src 'self'"));
+    expect(told.csp).toContain("; script-src 'self';");
     expect(hostedManifest(app)).not.toHaveProperty("sandbox");
     // one on this machine (the tests' own host) stays too: only the shell's own sources are dropped
-    expect(hostedCsp(app, "http://127.0.0.1:4174")).toContain("frame-src about: http://127.0.0.1:4174;");
+    const here = hostedCsp(app, "http://127.0.0.1:4174");
+    expect(here).toContain("frame-src about: http://127.0.0.1:4174;");
+    expect(here).toContain("; script-src 'self';");
+  });
+  it("stops a build with a sandbox origin whose policy doesn't let the page's own script run", () => {
+    const { "script-src": _, ...none } = app;
+    for (const policy of [none, { ...app, "script-src": "" }, { ...app, "script-src": "tauri: 'unsafe-inline'" }]) {
+      expect(() => hostedCsp(policy, "https://frames.example")).toThrow(/script-src/);
+      expect(() => hostedCsp(policy)).not.toThrow();
+    }
+  });
+  it("drops 'unsafe-inline' in any case, and from the directives that would decide instead of script-src", () => {
+    const page = builtPage({ ...app, "script-src": "'self' 'Unsafe-Inline'", "script-src-elem": "'self' 'unsafe-inline'", "script-src-attr": "'unsafe-inline'" }, "https://frames.example");
+    expect([page["script-src"], page["script-src-elem"], page["script-src-attr"]]).toEqual(["'self'", "'self'", ""]);
+    expect(page["style-src"]).toBe(app["style-src"]);
+  });
+  it("leaves the dev server's page its inline script (@vitejs/plugin-react's), and the unconfigured page as it is", () => {
+    expect(framing(app, "https://frames.example")["script-src"]).toBe("'self' 'unsafe-inline'");
+    expect(builtPage(app, null)).toEqual(app);
   });
 });

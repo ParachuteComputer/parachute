@@ -5,7 +5,7 @@ import { build, defineConfig, type Plugin, type PreviewServer, type ViteDevServe
 import react from "@vitejs/plugin-react";
 import { startSandboxServer, type SandboxServer } from "./scripts/sandbox-server";
 import { loopbackPort, parseSandboxOrigin } from "./src/applet/sandboxOrigin";
-import { framing, hostedManifest } from "./src/shell/hostedPolicy";
+import { builtPage, framing, hostedManifest } from "./src/shell/hostedPolicy";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 // Which build this is (src/shell/updates.ts): its commit and that commit's time, which only grows along next, so a feed's
@@ -21,10 +21,14 @@ const SANDBOX = parseSandboxOrigin(process.env.PARACHUTE_SANDBOX_ORIGIN);
 if (process.env.PARACHUTE_SANDBOX_ORIGIN && !SANDBOX) throw new Error(`PARACHUTE_SANDBOX_ORIGIN must be one origin, https://<host> or http://127.0.0.1:<port>, with no path (and not the self-test's own, http://127.0.0.1:59999): ${JSON.stringify(process.env.PARACHUTE_SANDBOX_ORIGIN)}`);
 
 // The app's content policy lives in src-tauri/tauri.conf.json (frame-src about: is what stops an applet frame from
-// navigating). The dev and preview servers send the same policy, so the browser the tests drive behaves like the app.
+// navigating). The dev and preview servers send the same policy, so the browser the tests drive behaves like the app. Told
+// of a sandbox origin, the built page's policy has no 'unsafe-inline' for scripts (preview, hosted.json); the dev server's
+// keeps it, because @vitejs/plugin-react puts an inline script in its page and nothing is drawn without it.
 const csp = JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8")).app?.security?.csp as Record<string, string> | string | null | undefined;
-const cspHeader = typeof csp === "string" ? csp : csp ? Object.entries(framing(csp, SANDBOX)).map(([k, v]) => `${k} ${v}`).join("; ") : null;
-const headers = cspHeader ? { "Content-Security-Policy": cspHeader } : undefined;
+const headers = (policy: typeof framing) => {
+  const sent = typeof csp === "string" ? csp : csp ? Object.entries(policy(csp, SANDBOX)).map(([k, v]) => `${k} ${v}`).join("; ") : null;
+  return sent ? { "Content-Security-Policy": sent } : undefined;
+};
 
 // What the build asks of a web host that serves it (docs/HOSTING.md): dist/hosted.json, its policy from the same source.
 function hosted(): Plugin {
@@ -129,8 +133,8 @@ export default defineConfig({
   resolve: { alias },
   define: { __APP_VERSION__: JSON.stringify(pkg.version), __BUILD__: JSON.stringify(BUILD), __SANDBOX_ORIGIN__: JSON.stringify(SANDBOX) },
   clearScreen: false,
-  server: { port: 1420, strictPort: true, headers },
-  preview: { headers },
+  server: { port: 1420, strictPort: true, headers: headers(framing) },
+  preview: { headers: headers(builtPage) },
   build: { target: "es2022" },
   test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}", "packages/applet-kit/src/**/*.test.{ts,tsx}", "packages/applet-host/src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"], globals: false,
     // Parachute's own folder applets' CSS, read as text into the app (src/applet/officialFiles.ts `?raw`): as written, not emptied

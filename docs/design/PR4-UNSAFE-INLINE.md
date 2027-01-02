@@ -1,6 +1,6 @@
 # Dropping `'unsafe-inline'` (Option C, PR 4): Audit and Plan
 
-Status: **Research report and slice plan** (no product code changes).
+Status: **Slice 1 is done** (2027-01-01; what was found is under it in §6). The rest is a research report and plan, written by reading the code only, not reviewed.
 Inspected commit: `9045e9ab` (`next`, after PRs #465, #466, and #467).
 Tracks high #2 in [AUDIT-app-trust.md](../../AUDIT-app-trust.md#L13-L15) and PR 4 in [APPLET-ORIGIN.md](APPLET-ORIGIN.md).
 
@@ -10,9 +10,11 @@ Tracks high #2 in [AUDIT-app-trust.md](../../AUDIT-app-trust.md#L13-L15) and PR 
 - **`style-src 'unsafe-inline'` on the shell** is a separate blocker that `APPLET-ORIGIN.md:34` deferred. The shell injects three `<style>` tags dynamically at runtime (`src/theme/store.ts:582-604`) for motion tokens and base64-inlined fonts. Dropping `style-src 'unsafe-inline'` without moving those to CSS files breaks shell fonts and motion tokens.
 - **`'unsafe-inline'` in `sandbox/sandbox.html`, `FRAME_CSP`, and `FRAME_DOC_CSP` must stay.** Both inner CSPs inherit from `sandbox.html`'s response header (`src-tauri/src/sandbox_server.rs:146`, `src/applet/sandboxOrigin.ts:39`). Removing either `script-src 'unsafe-inline'` or `style-src 'unsafe-inline'` from `sandbox.html` breaks every applet and shell frame.
 - **One extra CSP site outside `APPLET-ORIGIN.md`:** `src-tauri/src/oauth2.rs:1081,1132` serves a loopback OAuth completion page (`DONE_PAGE`) with `style-src 'unsafe-inline'` and an HTML `style=` attribute.
-- **Smallest first slice (lands alone today, no cloud deploy needed):** in `src/shell/hostedPolicy.ts:22-25`, drop `'unsafe-inline'` from `script-src` when a web build is given a `sandbox` origin (`PARACHUTE_SANDBOX_ORIGIN`). Those builds already refuse all `srcdoc` frames (`proxyOnly()`). Unconfigured web builds and Tauri keep `'unsafe-inline'` unchanged until their blockers clear.
+- **Smallest first slice (done; no cloud deploy needed):** in `src/shell/hostedPolicy.ts`, drop `'unsafe-inline'` from `script-src` when a web build is given a `sandbox` origin (`PARACHUTE_SANDBOX_ORIGIN`). Those builds already refuse all `srcdoc` frames (`proxyOnly()`). Unconfigured web builds and Tauri keep `'unsafe-inline'` unchanged until their blockers clear.
 
 ## Verification Limits
+
+These are the audit's. Slice 1 ran what it relies on, and the lines it settled say so.
 
 - `node_modules` is not installed in this worktree, so `npm run build` exited with `127` (`tsc: command not found`). `dist/`, `dist/hosted.json`, `dist/index.html`, and `@vitejs/plugin-react` internals could not be inspected.
 - No Rust, Vitest, or Playwright tests were run in this audit (read/grep only; `node_modules` absent).
@@ -26,9 +28,9 @@ No CSP occurrences were found in `services/`, `tools/`, `scripts/` (other than `
 | # | Site | Directives with `'unsafe-inline'` | Source | Scope / consumers |
 |---|---|---|---|---|
 | 1 | Shell Tauri config | `script-src 'self' 'unsafe-inline'`; `style-src 'self' 'unsafe-inline'`; `dangerousDisableAssetCspModification: ["script-src"]` | `src-tauri/tauri.conf.json:30-31,35-37` | Tauri release webview (`get_asset` adds exact loopback origin to `frame-src`, `src-tauri/src/lib.rs:164-201`). Also the single source for sites 2–4. |
-| 2 | `hostedCsp()` / `hostedManifest()` | Inherits `script-src` and `style-src` from site 1 (`SHELL_ONLY` strips only `tauri:`, `ipc:`, `http://ipc.localhost`, loopback `*`) | `src/shell/hostedPolicy.ts:10-12,16-34` | Emitted to `dist/hosted.json` by `vite.config.ts:32`. Used by hosted web (`docs/HOSTING.md:23-27`) and `e2e/cloudDoor.ts:43-50`. |
-| 3 | Vite dev and preview servers | Inherits `script-src` and `style-src` from site 1 via `framing(csp, SANDBOX)` | `vite.config.ts:25-27,132-133` | `npm run dev` (port 1420, including Tauri dev), `npm run preview` (4173), `playwright.config.ts:53`, `playwright.sandbox.config.ts:28-30`. |
-| 4 | Bench Vite server | Reuses `app.server?.headers` from site 3 | `vite.bench.config.ts:11,20-21` | `bench/` matrix (`playwright.bench.config.ts:22`). Not shipped. |
+| 2 | `hostedCsp()` / `hostedManifest()` | Inherits `script-src` and `style-src` from site 1; **since slice 1, `script-src 'self'` when told of a sandbox origin** (`SHELL_ONLY` strips only `tauri:`, `ipc:`, `http://ipc.localhost`, loopback `*`) | `src/shell/hostedPolicy.ts` (`SHELL_ONLY`, `builtPage`, `hostedCsp`) | Emitted to `dist/hosted.json` by `vite.config.ts` `hosted()`. Used by hosted web (`docs/HOSTING.md:23-27`) and `e2e/cloudDoor.ts:43-50`. |
+| 3 | Vite dev and preview servers | Inherits `script-src` and `style-src` from site 1 via `framing(csp, SANDBOX)`; **since slice 1 preview uses `builtPage(csp, SANDBOX)`: `script-src 'self'` when told of a sandbox origin** | `vite.config.ts` (`headers`, `server.headers`, `preview.headers`) | `npm run dev` (port 1420, including Tauri dev), `npm run preview` (4173), `playwright.config.ts:53`, `playwright.sandbox.config.ts:28-30`. |
+| 4 | Bench Vite server | Reuses `app.server?.headers` (the dev server's) from site 3, for its preview too. Its page makes srcdoc frames (`bench/main.ts:235`), so it needs `'unsafe-inline'`: never hand it the preview's | `vite.bench.config.ts:11,20-21` | `bench/` matrix (`playwright.bench.config.ts:22`). Not shipped. |
 | 5 | `FRAME_DOC_CSP` (meta CSP) | `script-src 'unsafe-inline'; style-src 'unsafe-inline'` (omits `media-src`, so `default-src 'none'` blocks media) | `src/shell/frameDoc.ts:12,69` | Inner `<meta http-equiv="Content-Security-Policy">` for `FrameHost` and `BarHost`. Enforced inside `srcdoc` (both direct and inside `sandbox.js`'s `next.srcdoc`). |
 | 6 | `FRAME_CSP` (meta CSP) | `script-src 'unsafe-inline'; style-src 'unsafe-inline'` (includes `media-src data: blob:`) | `src/applet/srcdoc.ts:3,7,29-32` | Inner `<meta>` for `AppletFrame`, `EmbedIframe`, `ProbeFrame` (unless `stripCsp` test hook removes it, `src/applet/selftest/ProbeFrame.tsx:13-14,33`), `packages/applet-host/src/main.ts:65`, `bench/main.ts:235`. |
 | 7 | Sandbox proxy header (Tauri Rust) | `script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'` on `/sandbox.html` (`other_csp` for `/sandbox.js` and 404 has `default-src 'none'`) | `src-tauri/src/sandbox_server.rs:144-152,260-280` | Loopback server `127.0.0.1:0` serving `sandbox/sandbox.html` and `sandbox/sandbox.js`. Inherited by `next.srcdoc` (`sandbox/sandbox.js:78`). |
@@ -53,7 +55,7 @@ No CSP occurrences were found in `services/`, `tools/`, `scripts/` (other than `
 | `packages/applet-host/vite.config.ts:29`, `src/payload.ts:59` | Single-file MCP App view inlines `<script type="module">` and `<script type="application/json" id="parachute-applet">`. | External host CSP (not Parachute shell) |
 | `applets/` (shipped applets) | **None.** TSX/JSX modules only (compiled into `modulePage()`'s inline loader script). | `script-src 'unsafe-inline'` via `modulePage()` |
 | `e2e/hostile.spec.ts:14,167` | Test-injected hostile `srcdoc` documents with inline `<script>`. | Proxy or `srcdoc` CSP |
-| Vite dev HMR (`@vitejs/plugin-react`) | **Unverified** whether `@vitejs/plugin-react` `^4.3.0` / Vite `^6.2.0` (`package.json:41,52`) injects an inline Refresh preamble script in `npm run dev` (`node_modules` absent here). | Experiment: `PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:1421 npm run dev` under `script-src 'self'`. |
+| Vite dev HMR (`@vitejs/plugin-react`) | **One inline module script**, the Refresh preamble (plugin-react 4.7.0, `transformIndexHtml`). Under `script-src 'self'` Chromium refuses it, each TSX module throws "@vitejs/plugin-react can't detect preamble", and `#root` stays empty. | `script-src 'unsafe-inline'` on the dev server (or the preamble's hash, which would change with the plugin) |
 
 ### HTML `on*=` attributes
 
@@ -136,7 +138,7 @@ Checked against `9045e9ab`:
 
 | Site / directive | Action | Why |
 |---|---|---|
-| **Shell `script-src`** (`tauri.conf.json:31`, `hostedPolicy.ts`, `vite.config.ts:132-133`) | **Set `'self'`; remove `dangerousDisableAssetCspModification: ["script-src"]`** (staged: `proxyOnly` web first, then Tauri + unconfigured web). | `index.html:16` loads an external module only; zero inline scripts or HTML `on*=` attributes exist in the shell. Dev server may need `'unsafe-inline'` split into `server.headers` only if Vite HMR fails under `'self'`. |
+| **Shell `script-src`** (`tauri.conf.json:31`, `hostedPolicy.ts`, `vite.config.ts`) | **Set `'self'`; remove `dangerousDisableAssetCspModification: ["script-src"]`** (staged: `proxyOnly` web first, then Tauri + unconfigured web). | `index.html:16` loads an external module only; zero inline scripts or HTML `on*=` attributes exist in the shell, and the built `index.html` has none either (checked in slice 1). The dev server keeps `'unsafe-inline'` in `server.headers`: Vite's page needs it (§2). |
 | **Shell `style-src`** (`tauri.conf.json:30`, `hostedPolicy.ts`, `vite.config.ts:133`) | **Move to CSS files/lazy CSS imports** (`pa-motion`, `pa-fonts`, and the 5 look font chunks in `src/theme/store.ts:582-604`), then set `style-src 'self'`. (Fallback: `new CSSStyleSheet()` + `adoptedStyleSheets` — **Unverified** across older WebViews.) | Static CSS imports let Vite emit `<link rel="stylesheet">` assets under `'self'` with no inline `<style>` and no hashes to maintain (note: `font-src 'self' data:` already allows `data:` WOFF2 URLs inside external stylesheets; `src/theme/fonts.ts` keeps `data:` for frames). Watch Tauri's `inject_nonce_token`: `dangerousDisableAssetCspModification` does not include `"style-src"`, so do not add inline `<style>` to `index.html` or Tauri will inject `__TAURI_STYLE_NONCE__` and invalidate `'unsafe-inline'` while transitional (`APPLET-ORIGIN.md:73`). |
 | **`sandbox/sandbox.html` header `script-src`** (`sandbox_server.rs:146`, `sandboxOrigin.ts:39`) | **Keep `'self' 'unsafe-inline'`.** | The inner `<iframe sandbox="allow-scripts" srcdoc=...>` inherits `sandbox.html`'s CSP header. Dropping `'unsafe-inline'` here breaks every applet and shell frame. The proxy holds no secrets, no storage, and no Tauri capabilities (`only_the_apps_own_pages_reach_its_commands`). |
 | **`sandbox/sandbox.html` header `style-src`** (`sandbox_server.rs:146`, `sandboxOrigin.ts:39`) | **Keep `'self' 'unsafe-inline'`.** | Same inheritance rule: dropping `'unsafe-inline'` here breaks `frameHead()`, `FRAME_DOC_CSP` `<style>` tags, `data-parachute-parts`, folder applet CSS, and `<style>{css}</style>` inside applets. (Moving `sandbox/sandbox.html:9-19`'s 202-byte `<style>` to `./sandbox.css` or hashing `iesf14ha8Kwkms6L2Mr7bDHFgBOSbGIq8PS4d6pEZFI=` would not remove `'unsafe-inline'` from the header.) |
@@ -147,25 +149,33 @@ Checked against `9045e9ab`:
 
 ## 6. Ordered Slice Plan
 
-### Slice 1 (smallest standalone slice — lands alone today)
+### Slice 1 (smallest standalone slice) — done 2027-01-01
 
 **Goal:** Drop `'unsafe-inline'` from `script-src` in `hostedCsp()` / `hostedManifest()` / `vite.config.ts` **only when `sandbox !== null`** (web builds told of `PARACHUTE_SANDBOX_ORIGIN`).
+
+**As built, and what the plan below had wrong:**
+- **The dev server is left out.** It can't draw the app under `script-src 'self'` (§2). `builtPage()` in `hostedPolicy.ts` is the built page's policy (`hosted.json`, `preview.headers`); `server.headers` keeps `framing()`'s. So of `playwright.sandbox.config.ts`'s two servers told of an origin, only the built one (`:29`) is enforced, not the dev server (`:30`).
+- **The dev server's header is also the bench's** (`vite.bench.config.ts:11`), whose page makes srcdoc frames: a second reason not to change it.
+- **`hosted.json`'s header is not enforced by any server of `playwright.sandbox.config.ts`** (they send Vite's). `e2e/hostile.spec.ts` enforces it, on `dist-proxy` through `e2e/cloudDoor.ts`. Main's own preview serves `dist`, told of no origin.
+- **The build stops unless `script-src` keeps `'self'`**, not only when it is left empty: with none, `default-src` would decide instead. `script-src-elem` and `script-src-attr` lose `'unsafe-inline'` too, should the policy ever gain them.
+- **Confirmed by running:** no srcdoc on a build told of an origin (`watchSrcdoc`); an applet and the app's own frame run through the proxy with no `script-src` refusal in the page (an embed was not opened there); an injected `<script>` is refused as `script-src-elem` and an `onerror` attribute as `script-src-attr` (`e2e/inlineScript.ts`), while both run on a build not told of one. Chromium only.
+- The e2e runs need `PARACHUTE_CORE` for `hostile.spec.ts` (a real hub).
 
 Why this goes first:
 - Zero dependency on `parachute-cloud`, Tauri native platforms, or `style-src`.
 - Builds with `PARACHUTE_SANDBOX_ORIGIN` already guarantee zero `srcdoc` frames (`proxyOnly()`).
 - Unconfigured web builds and `src-tauri/tauri.conf.json` stay untouched.
-- Immediately enforces `script-src 'self'` on `dist-proxy` (`playwright.config.ts:53`) and `dist-sandbox-web` (`playwright.sandbox.config.ts:29-30`).
+- Immediately enforces `script-src 'self'` on `dist-proxy` (`playwright.config.ts:53`) and `dist-sandbox-web` (`playwright.sandbox.config.ts:29`).
 
 Changes:
 - `src/shell/hostedPolicy.ts:22-25`: when `sandbox` is non-null, strip `'unsafe-inline'` from `script-src` (fail closed if `script-src` becomes empty).
-- `vite.config.ts:26,132-133`: use `hostedCsp`'s directive logic when `SANDBOX` is set (keeping `server.headers` override only if Vite dev HMR breaks — test confirms).
+- `vite.config.ts:26,132-133`: use `hostedCsp`'s directive logic when `SANDBOX` is set (keeping `server.headers` override only if Vite dev HMR breaks — it does, above).
 - `src/shell/hostedPolicy.test.ts:18-22,40-47`: keep `'self' 'unsafe-inline'` check for `sandbox === null`; add assertion that `hostedCsp(app, "https://frames.example")` and `hostedCsp(app, "http://127.0.0.1:4174")` emit `script-src 'self'` (no `'unsafe-inline'`).
 - `e2e/hostile.spec.ts` (`through the sandbox proxy`) and `e2e/sandbox-probe.spec.ts:562-568`: assert response `content-security-policy` and `hosted.json` have `script-src 'self'`; add negative XSS check injecting a `<script>` element into the shell document and asserting it is blocked with a `script-src-elem` violation.
 
 Verification for Slice 1:
 - `npm test -- src/shell/hostedPolicy.test.ts src/shell/pageSeal.test.ts`
-- `npx playwright test -c playwright.sandbox.config.ts` (checks both `dist-sandbox-web` preview and Vite dev HMR under `script-src 'self'`)
+- `npx playwright test -c playwright.sandbox.config.ts` (checks `dist-sandbox-web` under `script-src 'self'`, and that the dev server still draws)
 - `npx playwright test e2e/hostile.spec.ts` (checks both `srcdoc` and `the sandbox proxy` modes)
 
 ### Slice 2 — Loopback OAuth completion page (tiny, independent)
@@ -176,7 +186,7 @@ Verification for Slice 1:
 ### Slice 3 — Platform verification + Tauri dev proxy
 
 - Run `SandboxServer` and `e2e/sandbox-probe.spec.ts` equivalents on **Android WebView** (`minSdkVersion 26` / WebView 124, including Local Network Access from `https://tauri.localhost` and touch activation), **macOS WKWebView**, **iOS WKWebView** (ATS without `NSAppTransportSecurity` exception + socket across backgrounding), and **Windows WebView2** (LNA + firewall prompt).
-- Wire Tauri dev mode (`src-tauri/src/lib.rs:164-167`) to either share Vite's sandbox origin (`PARACHUTE_SANDBOX_ORIGIN`) or inject `server.headers` dynamically with the loopback port; confirm `@vitejs/plugin-react` HMR works (or keep a dev-only `server.headers` exception).
+- Wire Tauri dev mode (`src-tauri/src/lib.rs:164-167`) to either share Vite's sandbox origin (`PARACHUTE_SANDBOX_ORIGIN`) or inject `server.headers` dynamically with the loopback port, keeping the dev-only `server.headers` exception for `script-src` (§2).
 - Test: native smoke tests on each target plus `npm run tauri dev` loading an applet through the proxy.
 
 ### Slice 4 — Tauri fail-closed (`proxyOnly` on shell)
@@ -200,7 +210,7 @@ Verification for Slice 1:
 
 - Prerequisite: Slices 1, 3, 4, and 5 complete.
 - `src-tauri/tauri.conf.json:31,35-37`: change `"script-src": "'self' 'unsafe-inline'"` to `"script-src": "'self'"` and remove `"dangerousDisableAssetCspModification": ["script-src"]`.
-- `src/shell/hostedPolicy.ts`: remove transitional `sandbox !== null` branch (now always `'self'`).
+- `src/shell/hostedPolicy.ts`: remove `builtPage`'s stripping of `script-src` (now always `'self'`). `server.headers` in `vite.config.ts` must then add `'unsafe-inline'` itself, for Vite's page and the bench's (§2).
 - Update `src-tauri/src/lib.rs:649,667` (`the_page_may_frame_the_proxy_and_nothing_else_changes` asserts no `'unsafe-inline'`), `src/shell/hostedPolicy.test.ts:18-22`, `src/shell/pageSeal.test.ts:2`, `docs/HOSTING.md:26,49,101`, and `AUDIT-app-trust.md:13-15`.
 - Add negative XSS test asserting injected `<script>` on Tauri shell origin is blocked.
 - Decide whether to drop `srcdoc` support code from `AppletFrame`/`EmbedIframe`/`FrameHost`/`BarHost`/`run.tsx` (keeping `src/applet/srcdoc.ts` for `sandbox.js`, `packages/applet-host`, and `bench/`).
