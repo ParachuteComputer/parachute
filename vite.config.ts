@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import { startSandboxServer, type SandboxServer } from "./scripts/sandbox-server";
 import { loopbackPort, parseSandboxOrigin } from "./src/applet/sandboxOrigin";
-import { builtPage, framing, hostedManifest } from "./src/shell/hostedPolicy";
+import { framing, hostedManifest, previewCsp } from "./src/shell/hostedPolicy";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 // Which build this is (src/shell/updates.ts): its commit and that commit's time, which only grows along next, so a feed's
@@ -16,19 +17,17 @@ const BUILD = { at: Number(process.env.PARACHUTE_BUILD_AT || git("log", "-1", "-
 
 // Where the web build's sandbox proxy is (docs/design/APPLET-ORIGIN.md PR 3, docs/HOSTING.md), from
 // PARACHUTE_SANDBOX_ORIGIN; unset, there is none and every frame is srcdoc. It goes into the page's code, its policy and
-// hosted.json from here alone. On this machine (http://127.0.0.1:<port>) the dev and preview servers serve it too.
+// hosted.json from here alone; a preview takes it from the hosted.json of the build it serves, not from here. On this machine
+// (http://127.0.0.1:<port>) the dev and preview servers serve it too.
 const SANDBOX = parseSandboxOrigin(process.env.PARACHUTE_SANDBOX_ORIGIN);
 if (process.env.PARACHUTE_SANDBOX_ORIGIN && !SANDBOX) throw new Error(`PARACHUTE_SANDBOX_ORIGIN must be one origin, https://<host> or http://127.0.0.1:<port>, with no path (and not the self-test's own, http://127.0.0.1:59999): ${JSON.stringify(process.env.PARACHUTE_SANDBOX_ORIGIN)}`);
 
 // The app's content policy lives in src-tauri/tauri.conf.json (frame-src about: is what stops an applet frame from
-// navigating). The dev and preview servers send the same policy, so the browser the tests drive behaves like the app. Told
-// of a sandbox origin, the built page's policy has no 'unsafe-inline' for scripts (preview, hosted.json); the dev server's
-// keeps it, because @vitejs/plugin-react puts an inline script in its page and nothing is drawn without it.
+// navigating). The dev server sends the same policy, so the browser the tests drive behaves like the app; a preview sends
+// the one its build declares. Told of a sandbox origin, a build's has no 'unsafe-inline' for scripts; the dev server's keeps
+// it, because @vitejs/plugin-react puts an inline script in its page and nothing is drawn without it.
 const csp = JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8")).app?.security?.csp as Record<string, string> | string | null | undefined;
-const headers = (policy: typeof framing) => {
-  const sent = typeof csp === "string" ? csp : csp ? Object.entries(policy(csp, SANDBOX)).map(([k, v]) => `${k} ${v}`).join("; ") : null;
-  return sent ? { "Content-Security-Policy": sent } : undefined;
-};
+const devCsp = typeof csp === "string" ? csp : csp ? Object.entries(framing(csp, SANDBOX)).map(([k, v]) => `${k} ${v}`).join("; ") : null;
 
 // What the build asks of a web host that serves it (docs/HOSTING.md): dist/hosted.json, its policy from the same source.
 function hosted(): Plugin {
@@ -39,23 +38,35 @@ function hosted(): Plugin {
   } };
 }
 
+// A preview sends what the build it serves declares (read at each answer: a rebuild may change it), whatever this
+// process was told.
+const declared = ({ root, build }: PreviewServer["config"]) => {
+  const at = resolve(root, build.outDir, "hosted.json");
+  try { return JSON.parse(readFileSync(at, "utf8")) as { csp: string; sandbox?: string }; } catch (e) { throw new Error(`No build to preview: ${at} can't be read. Run npm run build first.`, { cause: e }); }
+};
+function previewPolicy(): Plugin {
+  return { name: "parachute-preview-policy", configurePreviewServer({ config, middlewares }) {
+    middlewares.use((_req, res, next) => { try { res.setHeader("Content-Security-Policy", previewCsp(declared(config).csp)); next(); } catch (e) { next(e); } });
+  } };
+}
+
 // The sandbox proxy beside the dev and preview servers, when its origin is on this machine. It starts once the app's
 // server listens (a restarted dev server opens before the old one closes) and lets only that server's page frame it; the
 // app answers nothing until it is up. A port already taken stops the server, as the app's own does (strictPort).
 function sandboxPort(): Plugin {
-  const beside = ({ httpServer: app, middlewares }: Pick<ViteDevServer | PreviewServer, "httpServer" | "middlewares">) => {
-    const port = loopbackPort(SANDBOX);
+  const beside = ({ httpServer: app, middlewares }: Pick<ViteDevServer | PreviewServer, "httpServer" | "middlewares">, origin: string | null) => {
+    const port = loopbackPort(origin);
     if (!app || port === null) return;
     let proxy: Promise<SandboxServer> | null = null;
     app.once("listening", () => {
       const at = (app.address() as { port: number }).port;
       proxy = startSandboxServer(port, () => [`http://localhost:${at}`, `http://127.0.0.1:${at}`]);
-      proxy.catch((e: Error) => { console.error(`The sandbox proxy can't start on ${SANDBOX}: ${e.message}`); process.exit(1); });
+      proxy.catch((e: Error) => { console.error(`The sandbox proxy can't start on ${origin}: ${e.message}`); process.exit(1); });
     });
     middlewares.use((_req, _res, next) => { if (proxy) proxy.then(() => next(), next); else next(); });
     app.once("close", () => { proxy?.then((p) => p.close(), () => {}); });
   };
-  return { name: "parachute-sandbox", configureServer: beside, configurePreviewServer: beside };
+  return { name: "parachute-sandbox", configureServer: (s) => beside(s, SANDBOX), configurePreviewServer: (s) => beside(s, declared(s.config).sandbox ?? null) };
 }
 
 // The note renderer lives in this repo (packages/surface-render, copied from parachute-surface; AUDIT.md), under its
@@ -129,12 +140,12 @@ function frameKit(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), iifeKit("virtual:vault-client-kit", "./src/applet/kits/vaultClientEntry.ts", "__UniVC"), iifeKit("virtual:react-kit", "./src/applet/kits/reactEntry.ts", "__ParachuteReact"), iifeKit("virtual:react-note-kit", "./src/applet/kits/reactNoteEntry.ts", "__ParachuteReactNote"), iifeKit("virtual:yaml-kit", "./src/applet/kits/yamlEntry.ts", "__ParachuteYamlKit"), frameKit(), hosted(), sandboxPort()],
+  plugins: [react(), iifeKit("virtual:vault-client-kit", "./src/applet/kits/vaultClientEntry.ts", "__UniVC"), iifeKit("virtual:react-kit", "./src/applet/kits/reactEntry.ts", "__ParachuteReact"), iifeKit("virtual:react-note-kit", "./src/applet/kits/reactNoteEntry.ts", "__ParachuteReactNote"), iifeKit("virtual:yaml-kit", "./src/applet/kits/yamlEntry.ts", "__ParachuteYamlKit"), frameKit(), hosted(), previewPolicy(), sandboxPort()],
   resolve: { alias },
   define: { __APP_VERSION__: JSON.stringify(pkg.version), __BUILD__: JSON.stringify(BUILD), __SANDBOX_ORIGIN__: JSON.stringify(SANDBOX) },
   clearScreen: false,
-  server: { port: 1420, strictPort: true, headers: headers(framing) },
-  preview: { headers: headers(builtPage) },
+  server: { port: 1420, strictPort: true, headers: devCsp ? { "Content-Security-Policy": devCsp } : undefined },
+  preview: { headers: {} }, // (unset, a preview would send the dev server's, over previewPolicy's)
   build: { target: "es2022" },
   test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}", "packages/applet-kit/src/**/*.test.{ts,tsx}", "packages/applet-host/src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"], globals: false,
     // Parachute's own folder applets' CSS, read as text into the app (src/applet/officialFiles.ts `?raw`): as written, not emptied

@@ -14,6 +14,7 @@ import { expect, test } from "./test";
 import { injectInline, RAN, REFUSED } from "./inlineScript";
 import { bindAvoidingPort, webPorts } from "./sandboxPort";
 import { sandboxHeaders } from "../src/applet/sandboxOrigin";
+import { previewCsp } from "../src/shell/hostedPolicy";
 
 const SANDBOX_DIR = join(import.meta.dirname, "..", "sandbox");
 const SANDBOX_HTML = readFileSync(join(SANDBOX_DIR, "sandbox.html"));
@@ -569,6 +570,7 @@ for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told o
     expect(hosted.sandbox).toBe(own.sandbox);
     expect(hosted.csp).toContain(`frame-src about: ${own.sandbox};`);
     expect(hosted.csp).toContain("; script-src 'self';");
+    expect(csp).toBe(previewCsp(hosted.csp));
   }
   // the proxy's page is its own origin's alone, and only this app's page may frame it
   const proxyPage = await request.get(`${own.sandbox}/sandbox.html`);
@@ -643,12 +645,14 @@ test("a built app told of a sandbox origin that doesn't answer draws no frame, s
 
 test("a built app not told of a sandbox origin keeps srcdoc, and its policy frames nothing else", async ({ page, request }) => {
   const app = upstream();
-  expect((await request.get(`${app}/`)).headers()["content-security-policy"]).toMatch(/frame-src about:(;|$)/);
+  const csp = (await request.get(`${app}/`)).headers()["content-security-policy"];
+  expect(csp).toMatch(/frame-src about:(;|$)/);
   const hosted = await (await request.get(`${app}/hosted.json`)).json() as { sandbox?: string; csp: string };
   expect(hosted).not.toHaveProperty("sandbox");
   expect(hosted.csp).toContain("frame-src about:;");
   // its srcdoc frames inherit the page's policy, so the page still runs an inline script
   expect(hosted.csp).toContain("; script-src 'self' 'unsafe-inline';");
+  expect(csp).toBe(previewCsp(hosted.csp));
   await firstStart(page, app, null);
   await mountFakeHub(page);
   const r = await run(page);

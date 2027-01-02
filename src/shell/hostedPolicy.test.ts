@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { builtPage, framing, hostedCsp, hostedManifest } from "./hostedPolicy";
+import { framing, hostedCsp, hostedManifest, previewCsp } from "./hostedPolicy";
 import { FRAME_DOC_CSP } from "./frameDoc";
 
 const app = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).app.security.csp as Record<string, string>;
@@ -55,13 +55,32 @@ describe("the policy a web host sends with the app's page", () => {
       expect(() => hostedCsp(policy)).not.toThrow();
     }
   });
-  it("drops 'unsafe-inline' in any case, and from the directives that would decide instead of script-src", () => {
-    const page = builtPage({ ...app, "script-src": "'self' 'Unsafe-Inline'", "script-src-elem": "'self' 'unsafe-inline'", "script-src-attr": "'unsafe-inline'" }, "https://frames.example");
-    expect([page["script-src"], page["script-src-elem"], page["script-src-attr"]]).toEqual(["'self'", "'self'", ""]);
-    expect(page["style-src"]).toBe(app["style-src"]);
+  it("drops 'unsafe-inline' in any case, from a directive named in any case, and from those that would decide instead of script-src", () => {
+    const { "script-src": _, ...rest } = app;
+    const page = hostedCsp({ ...rest, "Script-Src": "'self' 'Unsafe-Inline'", "SCRIPT-SRC-ELEM": "'self' 'unsafe-inline'", "Script-Src-Attr": "'unsafe-hashes' 'unsafe-inline'" }, "https://frames.example");
+    expect(page.split("; ").filter((d) => /^script/i.test(d))).toEqual(["script-src 'self'", "script-src-elem 'self'", "script-src-attr 'unsafe-hashes'"]);
+    expect(page).toContain(`; style-src ${app["style-src"]};`);
+  });
+  it("stops a build whose policy names a directive twice, in whatever case", () => {
+    for (const sandbox of [null, "https://frames.example"]) expect(() => hostedCsp({ ...app, "Script-Src": "'self'" }, sandbox)).toThrow(/script-src twice/);
+    expect(hostedCsp({ ...app, "Frame-Ancestors": "'self'" }).match(/frame-ancestors [^;]*/gi)).toEqual(["frame-ancestors 'self'"]);
+  });
+  it("stops a build with a sandbox origin that would leave a script directive empty, or the page's own script refused by script-src-elem", () => {
+    const more: [Record<string, string>, RegExp][] = [
+      [{ "script-src-elem": "'unsafe-inline'" }, /leaves script-src-elem empty/],
+      [{ "Script-Src-Attr": "tauri: 'unsafe-inline'" }, /leaves script-src-attr empty/],
+      [{ "script-src-elem": "https://cdn.example 'unsafe-inline'" }, /no script-src-elem 'self'/],
+    ];
+    for (const [extra, why] of more) {
+      expect(() => hostedCsp({ ...app, ...extra }, "https://frames.example")).toThrow(why);
+      expect(() => hostedCsp({ ...app, ...extra })).not.toThrow();
+    }
   });
   it("leaves the dev server's page its inline script (@vitejs/plugin-react's), and the unconfigured page as it is", () => {
     expect(framing(app, "https://frames.example")["script-src"]).toBe("'self' 'unsafe-inline'");
-    expect(builtPage(app, null)).toEqual(app);
+    expect(framing(app, null)).toEqual(app);
+  });
+  it("a preview adds to what the build declares only that the page may reach this machine", () => {
+    expect(previewCsp(csp)).toBe(csp.replace("connect-src 'self' https: wss:", "connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*"));
   });
 });

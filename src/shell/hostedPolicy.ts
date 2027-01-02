@@ -12,28 +12,46 @@ const SHELL_ONLY = /^(?:tauri:|ipc:|http:\/\/ipc\.localhost|(?:http|ws):\/\/(?:l
 /** What a header adds: no page may frame the app, no base or form may point elsewhere, no plugins. */
 const HEADER_ONLY: Record<string, string> = { "frame-ancestors": "'none'", "base-uri": "'self'", "form-action": "'self'", "object-src": "'none'" };
 
+/** The policy with its directive names in lower case. A browser reads them in any case and takes the first of two alike, so
+ *  two alike stop the build. */
+function named(app: Record<string, string>): Record<string, string> {
+  const own = Object.entries(app).map(([k, v]) => [k.toLowerCase(), v] as const), names = own.map(([k]) => k);
+  const twice = names.find((k, i) => names.indexOf(k) !== i);
+  if (twice) throw new Error(`the app's policy has ${twice} twice`);
+  return Object.fromEntries(own);
+}
+
 /** The app's policy with the sandbox proxy's origin in `frame-src`, and nothing else changed (as lib.rs
- *  `frame_src_allows` does on a device); the policy as it is when there is no such origin. */
+ *  `frame_src_allows` does on a device); the policy as it is when there is no such origin. The dev server sends this one:
+ *  its page has an inline script (vite.config.ts). */
 export function framing(app: Record<string, string>, sandbox: string | null): Record<string, string> {
-  if (!sandbox) return app;
-  if (!app["frame-src"]) throw new Error("the app's policy has no frame-src to add PARACHUTE_SANDBOX_ORIGIN to");
-  return { ...app, "frame-src": `${app["frame-src"]} ${sandbox}` };
+  const own = named(app);
+  if (!sandbox) return own;
+  if (!own["frame-src"]) throw new Error("the app's policy has no frame-src to add PARACHUTE_SANDBOX_ORIGIN to");
+  return { ...own, "frame-src": `${own["frame-src"]} ${sandbox}` };
 }
 
-/** The built page's policy: `framing`'s, and, when there is a sandbox origin, no inline script (docs/design/
- *  PR4-UNSAFE-INLINE.md slice 1). The dev server sends `framing`'s alone: its page has an inline script (vite.config.ts). */
-export function builtPage(app: Record<string, string>, sandbox: string | null): Record<string, string> {
-  if (!sandbox) return app;
-  const own = Object.entries(framing(app, sandbox)).map(([k, v]) => [k, /^script-src(?:-elem|-attr)?$/.test(k) ? v.split(/\s+/).filter((s) => s.toLowerCase() !== "'unsafe-inline'").join(" ") : v]);
-  const page = Object.fromEntries(own) as Record<string, string>;
-  // the page's own script comes from 'self': without it there, the build would be a blank page (or default-src would decide)
-  if (!page["script-src"]?.split(" ").includes("'self'")) throw new Error("the app's policy has no script-src 'self', the one script source a build with PARACHUTE_SANDBOX_ORIGIN needs");
-  return page;
-}
-
+/** The built page's policy: `framing`'s without the shell's sources, and, when there is a sandbox origin, no inline script
+ *  (docs/design/PR4-UNSAFE-INLINE.md slice 1). */
 export function hostedCsp(app: Record<string, string>, sandbox: string | null = null): string {
-  const own = Object.entries(builtPage(app, sandbox)).map(([k, v]) => [k, v.split(/\s+/).filter((s) => s && !SHELL_ONLY.test(s)).join(" ")] as const);
-  return [...own, ...Object.entries(HEADER_ONLY).filter(([k]) => !(k in app))].map(([k, v]) => `${k} ${v}`).join("; ");
+  const script = /^script-src(?:-elem|-attr)?$/;
+  const page = Object.fromEntries(Object.entries(framing(app, sandbox)).map(([k, v]) => [k, v.split(/\s+/)
+    .filter((s) => s && !SHELL_ONLY.test(s) && !(sandbox && script.test(k) && s.toLowerCase() === "'unsafe-inline'")).join(" ")]));
+  if (sandbox) {
+    const empty = Object.keys(page).find((k) => script.test(k) && !page[k]);
+    if (empty) throw new Error(`the app's policy leaves ${empty} empty in a build with PARACHUTE_SANDBOX_ORIGIN`);
+    // the page's own script comes from 'self': without it the build would be a blank page. script-src-elem, when there is
+    // one, decides instead of script-src; with no script-src, default-src would
+    for (const k of ["script-src", ...("script-src-elem" in page ? ["script-src-elem"] : [])])
+      if (!page[k]?.split(" ").includes("'self'")) throw new Error(`the app's policy has no ${k} 'self', which the page's own script needs in a build with PARACHUTE_SANDBOX_ORIGIN`);
+  }
+  return [...Object.entries(page), ...Object.entries(HEADER_ONLY).filter(([k]) => !(k in page))].map(([k, v]) => `${k} ${v}`).join("; ");
+}
+
+/** What `vite preview` sends with a build: the policy its hosted.json declares, and, since a preview is used with a hub on
+ *  this machine, that the page may also reach this machine. */
+export function previewCsp(declared: string): string {
+  return declared.split("; ").map((d) => (d.startsWith("connect-src ") ? `${d} http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*` : d)).join("; ");
 }
 
 /** dist/hosted.json: what the build asks of a host. `spa`: the addresses that are the app's own screens, which a host

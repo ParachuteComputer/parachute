@@ -23,10 +23,11 @@ export default defineConfig({
   reporter: "list",
   outputDir: "test-results-sandbox",
   use: { ...devices["Desktop Chrome"], browserName: "chromium", ...(executablePath ? { launchOptions: { executablePath } } : {}), baseURL: `http://localhost:${PORT}`, serviceWorkers: "block", trace: "retain-on-failure" },
-  // a build of its own (the seams are in it), apart from dist/
+  // a build of its own (the seams are in it), apart from dist/. Each preview is told something else than its build was: it
+  // must go by the build (dist's hosted.json)
   webServer: [
-    { command: `VITE_APPLET_TESTHOOKS=1 npx vite build --outDir dist-sandbox && npx vite preview --outDir dist-sandbox --port ${PORT} --strictPort`, url: `http://localhost:${PORT}`, reuseExistingServer: false, timeout: 180_000 },
-    { command: `npx vite build --outDir dist-sandbox-web && npx vite preview --outDir dist-sandbox-web --port ${WEB.preview.app} --strictPort`, env: { PARACHUTE_SANDBOX_ORIGIN: WEB.preview.sandbox }, url: `http://localhost:${WEB.preview.app}`, reuseExistingServer: false, timeout: 180_000 },
+    { command: `VITE_APPLET_TESTHOOKS=1 npx vite build --outDir dist-sandbox && PARACHUTE_SANDBOX_ORIGIN=https://frames.invalid npx vite preview --outDir dist-sandbox --port ${PORT} --strictPort`, url: `http://localhost:${PORT}`, reuseExistingServer: false, timeout: 180_000 },
+    { command: `npx vite build --outDir dist-sandbox-web && env -u PARACHUTE_SANDBOX_ORIGIN npx vite preview --outDir dist-sandbox-web --port ${WEB.preview.app} --strictPort`, env: { PARACHUTE_SANDBOX_ORIGIN: WEB.preview.sandbox }, url: `http://localhost:${WEB.preview.app}`, reuseExistingServer: false, timeout: 180_000 },
     { command: `npx vite --port ${WEB.dev.app} --strictPort`, env: { PARACHUTE_SANDBOX_ORIGIN: WEB.dev.sandbox }, url: `http://localhost:${WEB.dev.app}`, reuseExistingServer: false, timeout: 180_000 },
   ],
 });

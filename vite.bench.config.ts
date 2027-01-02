@@ -6,8 +6,8 @@ import { defineConfig, type Plugin, type PluginOption } from "vite";
 import app from "./vite.config";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
-// every plugin of the app's but the web host's manifest and the sandbox proxy's port (the react plugin, the frame's kits)
-const plugins = ((app as { plugins?: PluginOption[] }).plugins ?? []).flat().filter((p): p is Plugin => !!p && typeof p === "object" && "name" in p && p.name !== "parachute-hosted" && p.name !== "parachute-sandbox");
+// every plugin of the app's but the web host's manifest, the preview that reads it and the sandbox proxy's port (the react plugin, the frame's kits)
+const plugins = ((app as { plugins?: PluginOption[] }).plugins ?? []).flat().filter((p): p is Plugin => !!p && typeof p === "object" && "name" in p && !["parachute-hosted", "parachute-preview-policy", "parachute-sandbox"].includes(p.name));
 const headers = app.server?.headers;
 
 export default defineConfig({
