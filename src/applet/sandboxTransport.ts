@@ -1,9 +1,10 @@
 // The sandbox proxy (docs/design/APPLET-ORIGIN.md, Option C): a frame's document goes over postMessage to
 // sandbox/sandbox.html on an origin of its own, and runs in the proxy's own srcdoc frame there, so it never inherits the
 // app page's policy. In the shell the proxy is served on loopback (src-tauri/src/sandbox_server.rs), and the page's
-// frame-src names that one origin (lib.rs `start_sandbox`). On the web the build names it (vite.config.ts,
+// frame-src names that one origin (lib.rs `start_sandbox`); under `tauri dev` Vite's dev server serves it, and the shell says
+// where (`dev_sandbox_origin`). On the web the build names it (vite.config.ts,
 // PARACHUTE_SANDBOX_ORIGIN; docs/HOSTING.md), and there a frame runs through it or not at all. Where there is none (a web
-// build not told of one, the shell on the dev server, tests) a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token, scheme? }`, `{ px: "scheme", scheme }`, and
+// build not told of one, tests) a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token, scheme? }`, `{ px: "scheme", scheme }`, and
 // `{ px: "msg", data }` to the proxy; `{ px: "ack", token }` (sent before the inner document loads),
 // `{ px: "load", token }`, `{ px: "msg", token, data }` (the document's own, always wrapped) and
 // `{ px: "violation", token }` back.
