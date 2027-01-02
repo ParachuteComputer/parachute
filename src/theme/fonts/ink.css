@@ -1,10 +1,10 @@
-/* Per-Look font chunk: Ink (loaded dynamically by loadLookFonts in ../fonts.ts; mirrors ./ink.ts). */
+/* Per-Look font chunk: Ink (linked by ../lookSheets.ts; mirrors ./ink.ts). */
 @import "./source-serif-4.css";
 @import "./ibm-plex-mono.css";
 /* Inter: Copyright 2020 The Inter Project Authors. SIL Open Font License 1.1 (licenses/Inter-OFL.txt). */
 @font-face {
   font-family: "Inter";
-  src: url("./inter.woff2") format("woff2");
+  src: url("./inter.woff2?inline") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;

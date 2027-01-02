@@ -1,9 +1,10 @@
 // PR 4 Slice 7: verify the shell runs cleanly under `style-src 'self'` across all 5 Looks, with React `style={...}`
-// CSSOM props allowed, inline style attributes blocked, zero shell `<style>` elements, and lazy Look CSS/WOFF2 chunks
-// cached offline by public/sw.js. Also records the `about:srcdoc` inheritance behavior that blocks flipping
-// src-tauri/tauri.conf.json while srcdoc frames remain active.
+// CSSOM props allowed, inline style attributes blocked, zero shell `<style>` elements; a Look's sheet that failed is asked
+// for again; and every face of a sheet, drawn yet or not, draws offline (public/sw.js keeps the sheet, faces in it). The last test holds why
+// src-tauri/tauri.conf.json keeps `'unsafe-inline'`: a srcdoc frame inherits the page's style-src
+// (docs/design/PR4-UNSAFE-INLINE.md, slice 7).
 import { createServer, type Server } from "node:http";
-import { expect, test } from "./test";
+import { expect, test, type Page } from "./test";
 
 const LOOKS = {
   paper: ["Fraunces", "Literata", "Instrument Sans"],
@@ -124,71 +125,84 @@ test("shell runs under style-src 'self' across all 5 Looks with zero violations 
   }
 });
 
-test("service worker caches lazy Look CSS chunks and WOFF2 fonts for offline reload", async ({ browser, baseURL }) => {
-  test.setTimeout(60_000);
-  const relay = await strictStyleServer(baseURL ?? "http://localhost:4173");
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "allow" });
-  const page = await context.newPage();
+test("a Look's sheet that failed to load is asked for again the next time the Look is drawn", async ({ page }) => {
+  let asked = 0;
+  await page.route(/\/assets\/ink-[^/]*\.css$/, (r) => (++asked === 1 ? r.abort() : r.continue()));
+  await page.goto("/settings/look", { waitUntil: "networkidle" });
+  const inter = () => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Inter"));
+  expect(asked).toBe(1);
+  expect(await inter(), "the failed sheet's faces").toBe(false);
+  await page.getByRole("group", { name: "Bundled looks" }).getByRole("button", { name: /^ink\b/i }).click();
+  await expect.poll(inter, "after the next switch").toBe(true);
+  expect(asked).toBe(2);
+});
 
-  try {
-    await page.goto(`${relay.origin}/settings/look`, { waitUntil: "networkidle" });
-    const tiles = page.getByRole("group", { name: "Bundled looks" });
-    await expect(tiles.getByRole("button")).toHaveCount(5);
+/** The sheets the worker keeps. */
+const keptSheets = (page: Page) => page.evaluate(async () => {
+  const reg = await navigator.serviceWorker.ready;
+  if (!reg.active || !navigator.serviceWorker.controller) return null;
+  const paths = (await (await caches.open("parachute-shell-v1")).keys()).map((r) => new URL(r.url).pathname);
+  return paths.filter((p) => p.endsWith(".css")).map((p) => p.replace(/^\/assets\/|-[\w-]{8}\.css$/g, "")).sort();
+}).catch(() => null);
 
-    // Wait for the SW to control the page and cache index.css, all 4 lazy Look CSS chunks, and the used WOFF2 files.
-    await expect.poll(async () => page.evaluate(async () => {
-      const reg = await navigator.serviceWorker.ready;
-      if (!reg.active || !navigator.serviceWorker.controller) return null;
-      const shell = await caches.open("parachute-shell-v1");
-      const paths = (await shell.keys()).map((r) => new URL(r.url).pathname);
-      return {
-        hasIndexCss: paths.some((p) => p.startsWith("/assets/index-") && p.endsWith(".css")),
-        lazyCss: ["ink", "studio", "gallery", "broadsheet"].filter((l) => paths.some((p) => p.startsWith(`/assets/${l}-`) && p.endsWith(".css"))),
-        woffCount: paths.filter((p) => p.startsWith("/assets/") && p.endsWith(".woff2")).length,
-      };
-    }).catch(() => null), { timeout: 15_000 }).toMatchObject({
-      hasIndexCss: true,
-      lazyCss: ["ink", "studio", "gallery", "broadsheet"],
-    });
+/** Load each face the document's sheets declare, every weight and style (the "… fallback" ones are local fonts); answer
+ *  the faces declared and those that didn't come. */
+const loadFaces = (page: Page) => page.evaluate(async () => {
+  const faces = [...document.fonts].filter((f) => !f.family.includes("fallback"));
+  const name = (f: FontFace) => `${f.family.replace(/"/g, "")} ${f.style} ${f.weight}`;
+  const missing: string[] = [];
+  await Promise.all(faces.map((f) => f.load().catch(() => missing.push(name(f)))));
+  return { declared: [...new Set(faces.map(name))].sort(), missing };
+});
 
-    // Trigger loading of each Look's font families while online (browsers fetch @font-face WOFF2 lazily on use).
-    const allFamilies = [...new Set(Object.values(LOOKS).flat())];
-    await page.evaluate(async (fams) => {
-      for (const f of fams) await document.fonts.load(`16px "${f}"`, "Aa");
-    }, allFamilies);
-    await expect.poll(async () => page.evaluate(async () => {
-      const shell = await caches.open("parachute-shell-v1");
-      return (await shell.keys()).map((r) => new URL(r.url).pathname).filter((p) => p.startsWith("/assets/") && p.endsWith(".woff2")).length;
-    }), { timeout: 10_000 }).toBeGreaterThanOrEqual(allFamilies.length);
-
-    // Reload completely offline and confirm all 5 Looks' fonts still draw from the SW cache with zero style-src violations.
-    const viols: string[] = [];
-    await page.addInitScript(() => {
-      (window as unknown as { __sv: string[] }).__sv = [];
-      document.addEventListener("securitypolicyviolation", (e) => {
-        if (e.effectiveDirective.startsWith("style-src")) (window as unknown as { __sv: string[] }).__sv.push(e.effectiveDirective);
-      });
-    });
-    page.on("console", (m) => { if (m.type() === "error" && /style-src/.test(m.text())) viols.push(m.text()); });
-
-    await context.setOffline(true);
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(tiles.getByRole("button")).toHaveCount(5, { timeout: 10_000 });
-    for (const [id, families] of Object.entries(LOOKS)) {
-      await tiles.getByRole("button", { name: new RegExp(`^${id}\\b`, "i") }).click();
-      await expect.poll(async () => page.evaluate(async (fams) => {
-        const out: string[] = [];
-        for (const f of fams) {
-          if ((await document.fonts.load(`16px "${f}"`, "Aa")).some((x) => x.family.replace(/"/g, "") === f && x.status === "loaded")) out.push(f);
-        }
-        return out;
-      }, families), `offline fonts in ${id}`).toEqual(families);
+for (const { at, sheets, faces } of [
+  { at: "/", sheets: ["index"], faces: 4 },
+  { at: "/settings/look", sheets: ["broadsheet", "gallery", "index", "ink", "studio"], faces: 19 },
+]) {
+  test(`offline, every face of every sheet opened at ${at} still draws, those not drawn online too`, async ({ browser, baseURL }) => {
+    test.setTimeout(60_000);
+    const relay = await strictStyleServer(baseURL ?? "http://localhost:4173");
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "allow" });
+    const page = await context.newPage();
+    const violations: string[] = [];
+    page.on("console", (m) => { if (m.type() === "error" && /style-src/.test(m.text())) violations.push(m.text()); });
+    try {
+      await page.goto(`${relay.origin}${at}`, { waitUntil: "networkidle" });
+      // (nothing here asks for a face online: one not drawn yet must come with its sheet)
+      await expect.poll(() => keptSheets(page), { timeout: 15_000 }).toEqual(sheets);
+      await context.setOffline(true);
+      await page.reload({ waitUntil: "load" });
+      await expect(page.locator("main")).toBeVisible({ timeout: 10_000 });
+      await expect.poll(async () => (await loadFaces(page)).declared.length).toBe(faces);
+      const all = await loadFaces(page);
+      expect(all.missing).toEqual([]);
+      expect(all.declared).toContain("Literata italic 200 900");
+      expect(violations).toEqual([]);
+    } finally {
+      await context.close();
+      await relay.close();
     }
-    expect(await page.evaluate(() => (window as unknown as { __sv: string[] }).__sv)).toEqual([]);
-    expect(viols).toEqual([]);
+  });
+}
+
+test("a srcdoc frame inherits the page's style-src: its inline styles draw under the policy as shipped, not under 'self' alone", async ({ page, baseURL }) => {
+  const relay = await strictStyleServer(baseURL ?? "http://localhost:4173");
+  // a frame as the app makes them (sandboxed, its own policy allowing inline styles), on the page at `url`
+  const inlineStyleDraws = async (url: string) => {
+    await page.goto(url);
+    await page.evaluate(() => {
+      const f = document.createElement("iframe");
+      f.id = "inherits";
+      f.setAttribute("sandbox", "allow-scripts");
+      f.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>p{color:rgb(1,2,3)}</style><p>x</p>`;
+      document.body.appendChild(f);
+    });
+    return (await page.frameLocator("#inherits").locator("p").evaluate((p) => getComputedStyle(p).color)) === "rgb(1, 2, 3)";
+  };
+  try {
+    expect(await inlineStyleDraws(baseURL ?? "http://localhost:4173"), "as shipped").toBe(true);
+    expect(await inlineStyleDraws(relay.origin), "under style-src 'self'").toBe(false);
   } finally {
-    await context.setOffline(false).catch(() => {});
-    await context.close();
     await relay.close();
   }
 });

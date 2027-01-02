@@ -1,9 +1,9 @@
-/* Per-Look font chunk: Gallery (loaded dynamically by loadLookFonts in ../fonts.ts; mirrors ./gallery.ts). */
+/* Per-Look font chunk: Gallery (linked by ../lookSheets.ts; mirrors ./gallery.ts). */
 @import "./source-serif-4.css";
 /* Bricolage Grotesque: Copyright 2022 The Bricolage Grotesque Project Authors. SIL Open Font License 1.1 (licenses/BricolageGrotesque-OFL.txt). */
 @font-face {
   font-family: "Bricolage Grotesque";
-  src: url("./bricolage-grotesque.woff2") format("woff2");
+  src: url("./bricolage-grotesque.woff2?inline") format("woff2");
   font-weight: 200 800;
   font-style: normal;
   font-display: swap;
@@ -12,7 +12,7 @@
 /* Figtree: Copyright 2022 The Figtree Project Authors. SIL Open Font License 1.1 (licenses/Figtree-OFL.txt). */
 @font-face {
   font-family: "Figtree";
-  src: url("./figtree.woff2") format("woff2");
+  src: url("./figtree.woff2?inline") format("woff2");
   font-weight: 300 900;
   font-style: normal;
   font-display: swap;

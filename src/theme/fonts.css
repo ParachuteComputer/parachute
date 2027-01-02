@@ -1,8 +1,11 @@
 /* Literata: Copyright 2017 The Literata Project Authors. Instrument Sans: Copyright 2022 The Instrument Sans Project Authors. Fraunces: Copyright 2020 The Fraunces Project Authors. SIL Open Font License 1.1 (licenses/). */
-/* Core carried faces for the shell (mirrors FONTS_CSS in src/theme/fonts.ts, which keeps data: URLs for sealed frames). */
+/* Core carried faces for the shell (the same faces as FONTS_CSS in src/theme/fonts.ts, which sealed frames get).
+   `?inline`, here and in fonts/<look>.css: each face is a data: URL in the sheet, not a file of its own. A file is
+   fetched only when text first uses it, so an italic not seen yet would be missing offline; and an applet's first paint,
+   which draws in the same data: face the shell already holds, would be drawn in a fallback and then move. */
 @font-face {
   font-family: "Literata";
-  src: url("./fonts/literata-opsz.woff2") format("woff2");
+  src: url("./fonts/literata-opsz.woff2?inline") format("woff2");
   font-weight: 200 900;
   font-style: normal;
   font-display: swap;
@@ -10,7 +13,7 @@
 }
 @font-face {
   font-family: "Literata";
-  src: url("./fonts/literata-italic.woff2") format("woff2");
+  src: url("./fonts/literata-italic.woff2?inline") format("woff2");
   font-weight: 200 900;
   font-style: italic;
   font-display: swap;
@@ -18,7 +21,7 @@
 }
 @font-face {
   font-family: "Instrument Sans";
-  src: url("./fonts/instrument-sans.woff2") format("woff2");
+  src: url("./fonts/instrument-sans.woff2?inline") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;
@@ -26,7 +29,7 @@
 }
 @font-face {
   font-family: "Fraunces";
-  src: url("./fonts/fraunces.woff2") format("woff2");
+  src: url("./fonts/fraunces.woff2?inline") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;

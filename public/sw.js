@@ -97,7 +97,7 @@ function extractShellAssets(html, origin) {
       // ignore malformed attributes
     }
   }
-  return [...found].slice(0, 80);
+  return [...found].slice(0, 40);
 }
 
 async function warmUrls(cache, urls) {
@@ -571,7 +571,7 @@ self.addEventListener("message", (event) => {
     return;
   }
   if (msg.type === "WARM_ASSETS" && Array.isArray(msg.urls)) {
-    const urls = msg.urls.filter((u) => typeof u === "string").slice(0, 80);
+    const urls = msg.urls.filter((u) => typeof u === "string").slice(0, 40);
     if (!urls.length) return;
     const task = self.caches.open(SHELL_CACHE).then((cache) => warmUrls(cache, urls)).catch(() => {});
     if (typeof event.waitUntil === "function") event.waitUntil(task);

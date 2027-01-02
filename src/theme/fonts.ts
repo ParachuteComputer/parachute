@@ -4,10 +4,11 @@
 // shipped with the app (public/licenses/), the same files as the docs site, Latin-1 with common punctuation (LATIN below): a
 // letter outside it (ł, č, Greek, Cyrillic) is drawn in the next font of the stack, as before.
 //
-// The shell loads these statically via `fonts.css` (imported by `src/main.tsx`, served from `'self'`), and loads each
-// other bundled Look's faces via dynamic CSS `import("./fonts/<look>.css")`. The `FONTS_CSS` and `fonts/<look>.ts`
-// exports remain as `data:` URLs for sealed frames (the frame, its Bar, each applet's screen), whose content policy
-// allows fonts only as `data:` (srcdoc.ts FRAME_CSP). Nothing leaves the app's own origin.
+// The shell loads these statically via `fonts.css` (imported by `src/main.tsx`, served from `'self'`), and links each
+// other bundled Look's sheet, `fonts/<look>.css`, when that Look is drawn or shown (lookSheets.ts). `FONTS_CSS` and the
+// lazy `fonts/<look>.ts` chunks (`loadLookFonts` below) hold the same faces as `data:` URLs for sealed frames (the
+// frame, its Bar, each applet's screen), whose content policy allows fonts only as `data:` (srcdoc.ts FRAME_CSP).
+// Nothing leaves the app's own origin.
 //
 // The theme names them first in its stacks (theme.ts DEFAULT_THEME); a theme that names other fonts gets those. Before a
 // face is ready, the text is drawn in a local font sized to it ("… fallback", for the same letters only), so nothing
@@ -86,7 +87,8 @@ export type LookFontChunk = {
 const loadedChunks = new Map<PaletteName, LookFontChunk>();
 const pendingChunks = new Map<PaletteName, Promise<LookFontChunk>>();
 
-/** Dynamically load a single Look's font chunk on demand (never loads chunks for Looks that are not drawn or previewed). */
+/** Dynamically load a single Look's font chunk, for sealed frames, on demand (never loads chunks for Looks that are not
+ *  drawn or previewed). */
 export async function loadLookFonts(look: PaletteName): Promise<LookFontChunk> {
   const hit = loadedChunks.get(look);
   if (hit) return hit;
@@ -96,10 +98,10 @@ export async function loadLookFonts(look: PaletteName): Promise<LookFontChunk> {
     let mod: { chunk: LookFontChunk };
     try {
       switch (look) {
-        case "ink": [mod] = await Promise.all([import("./fonts/ink"), import("./fonts/ink.css")]); break;
-        case "studio": [mod] = await Promise.all([import("./fonts/studio"), import("./fonts/studio.css")]); break;
-        case "gallery": [mod] = await Promise.all([import("./fonts/gallery"), import("./fonts/gallery.css")]); break;
-        case "broadsheet": [mod] = await Promise.all([import("./fonts/broadsheet"), import("./fonts/broadsheet.css")]); break;
+        case "ink": mod = await import("./fonts/ink"); break;
+        case "studio": mod = await import("./fonts/studio"); break;
+        case "gallery": mod = await import("./fonts/gallery"); break;
+        case "broadsheet": mod = await import("./fonts/broadsheet"); break;
         case "paper":
         default: mod = await import("./fonts/paper"); break;
       }

@@ -57,6 +57,8 @@ import {
   typeStepCss,
 } from "./theme";
 import { loadLookFonts, loadedLookFonts, lookFacesFor } from "./fonts";
+import type { PaletteName } from "./derive";
+import { linkLookSheet } from "./lookSheets";
 import { paletteOf } from "./looks";
 import {
   LOOK_TAG,
@@ -477,10 +479,17 @@ export const tokensNow = (): Tokens => tokensOf(effectiveThemeNow(), !!darkQuery
  *  applet's screen) hold these beside the carried ones; a change is a `fonts` event to a frame. */
 export const lookFontsNow = (): string => lookFacesFor(cssOf(tokensNow()));
 
+/** Load a Look's own faces: its sheet into the shell's document, its `data:` chunk for the sealed frames. Neither waits
+ *  for the other, and one that failed is asked again by the next call. */
+function loadLook(id: PaletteName): Promise<unknown> {
+  linkLookSheet(id);
+  return loadLookFonts(id);
+}
+
 /** Load every bundled Look's faces (Settings → Look: each tile is drawn in its Look's own), into the shell's document. */
 export function loadEveryLookFonts(): void {
   // the ones that load are drawn, whichever doesn't (offline, a build gone)
-  void Promise.allSettled(PALETTE_NAMES.map((id) => loadLookFonts(id))).then(() => bump());
+  void Promise.allSettled(PALETTE_NAMES.map(loadLook)).then(() => bump());
 }
 
 /** The person's own theme (or the active previewed look) as this screen would draw it (its Daylight, its reduced
@@ -577,9 +586,9 @@ export function applyToDocument() {
   s.setProperty("--row", "calc(var(--size) * 3.5)");
   s.setProperty("color-scheme", t.scheme);
   // The shell's motion and core font sheets are static CSS imported by src/main.tsx (motion.css, fonts.css), and each
-  // Look's own faces load via dynamic CSS import() inside loadLookFonts(pal); no inline <style> is added here.
+  // Look's own faces are a linked sheet (lookSheets.ts): the shell has no inline <style>.
   // Bumping when the chunk resolves lets sealed frames (FrameHost, AppletFrame) pick up the Look's data: URL faces.
-  void loadLookFonts(pal).then(() => { if (loadedLookFonts().join(",") !== looksLoaded) bump(); }, () => {});
+  void loadLook(pal).then(() => { if (loadedLookFonts().join(",") !== looksLoaded) bump(); }, () => {});
   document.documentElement.dataset.motion = t.motion;
   document.documentElement.dataset.hour = t.hour;
   document.documentElement.dataset.look = t.look;

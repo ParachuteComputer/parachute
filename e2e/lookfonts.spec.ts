@@ -1,6 +1,6 @@
-// Each bundled Look draws in its own faces (T-1256, docs/LOOK.md): a tap on a Look loads its chunk — a lazy CSS sheet
-// from 'self' for the shell, and data: URLs for sealed frames already running (the frame, an applet's screen). Nothing
-// leaves this origin, and sealed frames fetch no fonts at all.
+// Each bundled Look draws in its own faces (T-1256, docs/LOOK.md): a tap on a Look loads its chunk, and the shell and a
+// sealed frame already running (the frame, an applet's screen) draw in its families, from data: URLs (the shell's are in
+// the Look's stylesheet): no font is fetched.
 import { expect, test, type Frame, type Page } from "./test";
 import { VAULT } from "./hub";
 
@@ -27,17 +27,13 @@ const sealed = (page: Page) => page.frames().filter((f) => f !== page.mainFrame(
 const kindOf = (f: Frame) => f.evaluate(() => ("__ParachuteFrame" in window ? "frame" : "applet"));
 
 for (const [start, kind] of [[`/v/${VAULT}?with=vault`, "frame"], ["/", "applet"]] as const) {
-  test(`a Look's own faces reach the shell and the ${kind} already running, with nothing fetched`, async ({ page, baseURL }) => {
-    // a font fetched from outside this origin (or non-data: inside a sealed frame), or anything outside this machine while the Looks change
-    const origin = new URL(baseURL ?? "http://localhost:4173").origin;
+  test(`a Look's own faces reach the shell and the ${kind} already running, with nothing fetched`, async ({ page }) => {
+    // a font fetched at all, or anything outside this machine while the Looks change
     const fetched: string[] = [];
     let switching = false;
     page.on("request", (r) => {
       const u = r.url();
-      if (r.resourceType() === "font" && !u.startsWith("data:")) {
-        const isShellAsset = r.frame() === page.mainFrame() && u.startsWith(`${origin}/assets/`);
-        if (!isShellAsset) fetched.push(u);
-      }
+      if (r.resourceType() === "font" && !u.startsWith("data:")) fetched.push(u);
       if (switching && /^https?:/.test(u) && !/^https?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(u)) fetched.push(u);
     });
     await page.goto(start);

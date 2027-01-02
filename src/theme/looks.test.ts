@@ -463,8 +463,10 @@ describe("Bundled Look faces (SIL OFL 1.1, T-1256)", () => {
     const oflNotices = (css: string) => [...css.matchAll(/\/\*[^*]*SIL Open Font License 1\.1[^*]*\*\//g)].map((m) => m[0].replace(/\s+/g, " ").trim());
     const checkUrls = (file: string) => {
       const expanded = expandCss(file);
+      // (`?inline`: a face in the sheet itself is there offline, and in a frame's first paint, before any text drew it)
       for (const m of expanded.matchAll(/src:\s*url\("([^"]+)"\)/g)) {
-        const woff = join(file, "..", m[1]);
+        expect(m[1], file).toMatch(/\.woff2\?inline$/);
+        const woff = join(file, "..", m[1].replace("?inline", ""));
         expect(isValidWoff2(new Uint8Array(readFileSync(woff))), `${file} -> ${m[1]}`).toBe(true);
       }
       return expanded;

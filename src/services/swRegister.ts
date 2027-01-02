@@ -36,7 +36,7 @@ function loadedSameOriginAssets(origin: string): string[] {
         }
       } catch { /* ignore invalid entry */ }
     }
-    return [...out].slice(0, 80);
+    return [...out].slice(0, 40);
   } catch {
     return [];
   }
