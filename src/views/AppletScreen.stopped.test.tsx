@@ -29,12 +29,17 @@ const WAIT = { timeout: 20_000 };
 const at = (sel: string) => document.querySelector<HTMLIFrameElement>(sel);
 const running = (sel: string) => waitFor(() => { const f = at(sel); if (!f || !(f.getAttribute("src") || f.srcdoc)) throw new Error(`no ${sel} yet`); return f; }, WAIT);
 
-/** The app starts on the page's address, it and its embed allowed on this device, opened by a tap, and its self-test passes. */
-async function open(told: boolean) {
+/** The app starts on the page's address, it and its embed allowed on this device, opened by a tap, and its self-test passes.
+ *  `theirs`: the embed is from someone else's vault, by a pointer. */
+async function open(told: boolean, theirs = false) {
   if (told) vi.stubGlobal("__SANDBOX_ORIGIN__", "https://frames.example");
   const { fakeHub, appletNote } = await import("../applet/fakeHub.testlib");
-  const page = appletNote("page", "Applets/Page", PAGE, { extension: "html" }, { embeds: [{ name: "stats", record: "A-stats" }] });
-  const { recs: { home } } = fakeHub({ home: [page, appletNote("stats", "Applets/Stats", STATS, { extension: "html" })] });
+  const page = appletNote("page", "Applets/Page", PAGE, { extension: "html" }, { embeds: [{ name: "stats", record: theirs ? "A-stats-pointer" : "A-stats" }] });
+  const stats = appletNote("stats", "Applets/Stats", STATS, { extension: "html" }), code = await (await import("../applet/code")).codeHash("html", STATS);
+  const pointer = { id: "A-stats-pointer", path: "Pointers/Stats", tags: ["parachute-pointer"], metadata: { pointer: { hub: "https://hub.example", vault: "techne", record: "A-stats", kind: "applet", id: "stats", name: "Stats", code } } };
+  const { recs: { home, techne } } = fakeHub(theirs ? { home: [page, pointer], techne: [stats] } : { home: [page, stats] });
+  if (theirs) { const { setWhose } = await import("../vault/whose"); setWhose(home, "mine"); setWhose(techne, "theirs"); }
+  const from = theirs ? techne : home;
   const { scopeOf, codeOf } = await import("../applet/approvedStore");
   const { readApplet } = await import("../applet/discovery");
   const { deviceGrants, subjectOf } = await import("../applet/grants");
@@ -42,9 +47,9 @@ async function open(told: boolean) {
   const { originOf } = await import("../vault/store");
   const a = readApplet(page as never, home.key);
   if (!a.ok) throw new Error(a.error);
-  deviceGrants().grant(subjectOf(home.key, "A-page"), await scopeOf(home.key, a.entry, []), await codeOf("html", PAGE, []));
-  const scope = await embedKey({ hub: originOf(home.issuer), vault: home.vault, record: "A-stats", allow: [{ path: "Notes/", verbs: ["read"] }], props: {}, app: [], applet: true });
-  deviceGrants().grant(embedSubject(home.key, "A-page", "stats", home.key), scope, await codeOf("html", STATS, []));
+  deviceGrants().grant(subjectOf(home.key, "A-page"), await scopeOf(home.key, a.entry, theirs ? ["techne at hub.example"] : []), await codeOf("html", PAGE, []));
+  const scope = await embedKey({ hub: originOf(from.issuer), vault: from.vault, record: "A-stats", allow: [{ path: "Notes/", verbs: ["read"] }], props: {}, app: [], applet: true });
+  deviceGrants().grant(embedSubject(home.key, "A-page", "stats", from.key), scope, await codeOf("html", STATS, []));
   const url = "/v/home/a/A-page";
   (await import("../open/mark")).markTap(url);
   const run = await import("../applet/selftest/run");
@@ -76,6 +81,21 @@ async function offAndOn(run: { runSelfTest(): void }, off: () => Promise<void>) 
 const press = (b: HTMLElement) => act(async () => {
   (Object.entries(b).find(([k]) => k.startsWith("__reactProps"))![1] as { onClick(e: unknown): void }).onClick({ isTrusted: true, detail: 0, timeStamp: performance.now() });
 });
+/** The page's CSP refused a frame a navigation, and can't say which. */
+const refuse = () => act(() => { document.dispatchEvent(Object.assign(new Event("securitypolicyviolation"), { effectiveDirective: "frame-src", blockedURI: "https://escape.invalid" })); });
+const leave = () => act(async () => { screen.getByText("Leave").click(); });
+async function comeBack() { (await import("../open/mark")).markTap("/v/home/a/A-page"); await act(async () => { screen.getByText("Back to it").click(); }); }
+/** Open again, the page runs and its embed waits at Review. */
+async function waits() {
+  await running(APPLET);
+  await screen.findByText("The page was stopped while «Stats», from techne, was on it.", undefined, WAIT);
+  expect(at(EMBED)).toBeNull();
+}
+async function allow() {
+  await press(await screen.findByRole("button", { name: "Review" }, WAIT));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Allow/ }).getAttribute("aria-disabled")).toBe("false"), WAIT);
+  await press(screen.getByRole("button", { name: /^Allow/ }));
+}
 const APPLET_SAYS = "This applet tried to leave its sealed frame and was stopped.", EMBED_SAYS = "«Stats» tried to leave its sealed frame and was stopped.";
 
 beforeEach(() => { vi.resetModules(); localStorage.clear(); probes.now = []; vi.spyOn(console, "warn").mockImplementation(() => {}); });
@@ -90,9 +110,7 @@ describe("a frame stopped for trying to leave, through a self-test that fails an
     await running(EMBED);
     expect(screen.getByText(APPLET_SAYS)).toBeTruthy();
     expect(at(APPLET)).toBeNull();
-    await act(async () => { screen.getByText("Leave").click(); });
-    (await import("../open/mark")).markTap("/v/home/a/A-page");
-    await act(async () => { screen.getByText("Back to it").click(); });
+    await leave(); await comeBack();
     await running(APPLET);
     expect(screen.queryByText(APPLET_SAYS)).toBeNull();
   });
@@ -106,9 +124,7 @@ describe("a frame stopped for trying to leave, through a self-test that fails an
     expect(await screen.findByText(EMBED_SAYS, undefined, WAIT)).toBeTruthy();
     expect(at(EMBED)).toBeNull();
     await press(screen.getByRole("button", { name: "Revoke" }));
-    await press(await screen.findByRole("button", { name: "Review" }, WAIT));
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Allow/ }).getAttribute("aria-disabled")).toBe("false"), WAIT);
-    await press(screen.getByRole("button", { name: /^Allow/ }));
+    await allow();
     await running(EMBED);
   });
 
@@ -185,13 +201,59 @@ describe("a frame stopped for trying to leave, through a self-test that fails an
   it("where frames are srcdoc and none can be named, all of the page stays stopped", async () => {
     const { run } = await open(false);
     const { PAGE_STOPPED_MESSAGE } = await import("../applet/frame");
-    const refused = Object.assign(new Event("securitypolicyviolation"), { effectiveDirective: "frame-src", blockedURI: "https://escape.invalid" });
-    act(() => { document.dispatchEvent(refused); });
+    refuse();
     await waitFor(() => expect(screen.getAllByText(PAGE_STOPPED_MESSAGE)).toHaveLength(2), WAIT);
     await offAndOn(run, () => answer(true));
     await waitFor(() => expect(screen.getAllByText(PAGE_STOPPED_MESSAGE)).toHaveLength(2), WAIT);
     await settle();
     expect(document.querySelector(`${APPLET}, ${EMBED}`)).toBeNull();
+  });
+
+  it("left before a refusal is judged, someone else's embed waits for Review when the page opens again; allowed, each time", async () => {
+    await open(false, true);
+    for (let i = 0; i < 2; i++) {
+      refuse(); await leave(); await comeBack();
+      await waits();
+      await allow();
+      await running(EMBED);
+    }
+  });
+
+  it("so it does when the refusal is judged while the gate is closed, and the page left before it opens again", async () => {
+    const { run } = await open(false, true);
+    const { NAME_WAIT_MS } = await import("../applet/violations");
+    await act(async () => { run.runSelfTest(); });
+    refuse();
+    await answer(true);
+    await screen.findByText(/^Applets are off on this device/, undefined, WAIT);
+    await act(async () => { await new Promise((r) => setTimeout(r, NAME_WAIT_MS + 50)); });
+    await leave();
+    await act(async () => { run.runSelfTest(); });
+    await answer();
+    await comeBack();
+    await waits();
+  });
+
+  it("a stopped frame has no session, also drawn again, and a later refusal doesn't change how it was stopped", async () => {
+    const { default: AppletFrame, STOPPED_MESSAGE } = await import("../applet/frame");
+    const { stopFrame, forgetStops, NAME_WAIT_MS } = await import("../applet/violations");
+    const { createRouter } = await import("../applet/router");
+    const KEY = "here|applet|a", router = createRouter([]), grant = {}, ready = {}, said: boolean[] = [];
+    const frame = (key: string) => <MemoryRouter><AppletFrame key={key} stopKey={KEY} html={PAGE} title="Page" router={router} grant={grant} ready={ready} onSession={(s) => said.push(!!s)} /></MemoryRouter>;
+    const view = render(frame("a"));
+    expect(said).toEqual([true]);
+    // one refusal still judged as it is stopped, and one after
+    refuse();
+    act(() => stopFrame(KEY, "named"));
+    expect(said).toEqual([true, false]);
+    view.rerender(frame("b"));
+    refuse();
+    await act(async () => { await new Promise((r) => setTimeout(r, NAME_WAIT_MS + 50)); });
+    expect(said).toEqual([true, false]);
+    expect(screen.getByText(STOPPED_MESSAGE)).toBeTruthy();
+    act(() => forgetStops(KEY));
+    expect(said).toEqual([true, false, true]);
+    expect(at(APPLET)!.srcdoc).toContain("<p>Page</p>");
   });
 
   it("a refusal judged only after the run left the page: off with the gate, it is stopped; stopped by the person and opened again, it runs", async () => {

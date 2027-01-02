@@ -9,7 +9,7 @@ import { NO_DEVICES } from "../applet/frame";
 import { Link, useNavigate } from "react-router";
 import type { Note } from "@openparachute/surface-client";
 import { FrameOffNote, PAGE_STOPPED_MESSAGE, useHostProxyOrigin, useProxyHandshakeTimeout, useSealedFrame } from "../applet/frame";
-import { forgetStops, holdPage, pageHeld, releaseFromPage } from "../applet/violations";
+import { forgetStops, pageHeld, releaseFromPage } from "../applet/violations";
 import { buildSrcdoc } from "../applet/srcdoc";
 import { buildKitSource } from "../applet/kits";
 import vaultClientSource from "virtual:vault-client-kit";
@@ -265,7 +265,7 @@ function EmbedPlace({ host, hostNote, embed, from, opening }: { host: VaultRecor
       {line}
       {/* the hub out of reach: it keeps running on what this device kept, and says so */}
       {run && broke === "offline" && <p className="quiet small embed-said" role="status">{found.rec.vault} can't be reached right now: «{name}» shows what this device kept.</p>}
-      {run ? <EmbedFrame found={found} name={name} props={keys.props} stopKey={`${stopAt}|${keys.scope}|${keys.hash}`} onBroke={(w) => setBroke((b) => (b === "refused" ? b : w))} onPageStopped={() => holdPage(pageId)} />
+      {run ? <EmbedFrame found={found} name={name} props={keys.props} stopKey={`${stopAt}|${keys.scope}|${keys.hash}`} onBroke={(w) => setBroke((b) => (b === "refused" ? b : w))} page={pageId} />
         : <div className="embed-said" role="status">
           <p>{held && decision === "run" ? `The page was stopped while «${name}», from ${found.rec.vault}, was on it.` : pinMoved ? `${found.rec.vault} changed «${name}» since you brought it in.` : status === "updated" ? `«${name}» changed since you allowed it.` : `«${name}»${theirs ? `, from ${found.rec.vault},` : ""} asks to run here.`}</p>
           <button type="button" className="quiet-button" onClick={(e) => { if (e.isTrusted) setAsking(true); }}>Review</button>
@@ -276,8 +276,8 @@ function EmbedPlace({ host, hostNote, embed, from, opening }: { host: VaultRecor
           broughtChanged={pinMoved} handed={keys.props} fingerprint={fingerprint(keys.scope)} expires={grantExpiry(new Date())} settle={LINK_OUT_HOLD_MS}
           onAllow={(asked) => {
             grants.grant(subject, keys.scope, keys.hash, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
-            releaseFromPage(pageId, embed.name);
             forgetStops(stopAt);
+            releaseFromPage(pageId, embed.name);
             // the pointer now pins this code: so does what this place remembers of it (a later Revoke asks plainly again)
             const was = found.pointer;
             if (was && pinMoved) void repin(was, keys.pin).then((pinned) => { if (pinned) setPlace((p) => (p.state === "found" && p.found.pointer?.noteId === was.noteId && p.found.pointer.pointer.code === was.pointer.code
@@ -356,7 +356,7 @@ export function embedVaultDeps(deps: VaultDeps, watch: <A extends unknown[], R>(
  *  calls and says so when that hub refuses this device or can't be reached; reads come from what this device kept while
  *  it can't), the look as embeds get it, its height, a tap to a note or an applet (`app.open`, a note link), and Back
  *  inside it. */
-function EmbedFrame({ found, name, props, stopKey, onBroke, onPageStopped }: { found: Found; name: string; props: Record<string, unknown>; stopKey: string; onBroke: (why: "refused" | "offline" | null) => void; onPageStopped: () => void }) {
+function EmbedFrame({ found, name, props, stopKey, onBroke, page: pageId }: { found: Found; name: string; props: Record<string, unknown>; stopKey: string; onBroke: (why: "refused" | "offline" | null) => void; page: string }) {
   const [page, setPage] = useState<{ ok: true; html: string } | { ok: false; error: string } | null>(null);
   const [height, setHeight] = useState(EMBED_MIN);
   const brokeRef = useRef(onBroke);
@@ -406,21 +406,20 @@ function EmbedFrame({ found, name, props, stopKey, onBroke, onPageStopped }: { f
   const grant = useMemo(() => resolvedOf({ allow: found.allow } as Manifest), [JSON.stringify(found.allow)]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!page) return <p className="quiet embed-said">Opening…</p>;
   if (!page.ok) return <p className="embed-said error" role="alert">«{name}» can't run: its code doesn't compile: {page.error}.</p>;
-  return <EmbedIframe html={page.html} name={name} router={router} grant={grant} ready={ready} height={height} props={props} stopKey={stopKey} onPageStopped={onPageStopped} frameEl={frameEl} />;
+  return <EmbedIframe html={page.html} name={name} router={router} grant={grant} ready={ready} height={height} props={props} stopKey={stopKey} page={pageId} frameEl={frameEl} />;
 }
 
-function EmbedIframe({ html, name, router, grant, ready, height, props, stopKey, onPageStopped, frameEl }: { html: string; name: string; router: ReturnType<typeof createRouter>; grant: ReturnType<typeof resolvedOf>; ready: unknown; height: number; props: Record<string, unknown>; stopKey: string; onPageStopped: () => void;
+function EmbedIframe({ html, name, router, grant, ready, height, props, stopKey, page, frameEl }: { html: string; name: string; router: ReturnType<typeof createRouter>; grant: ReturnType<typeof resolvedOf>; ready: unknown; height: number; props: Record<string, unknown>; stopKey: string; page: string;
   /** where the frame's element is told, for what counts as a tap in it (app.open) */ frameEl: React.MutableRefObject<HTMLIFrameElement | null> }) {
   const { via, off, retry, fallback } = useHostProxyOrigin();
   const tokens = () => embedTokens(tokensNow() as unknown as Record<string, string>, effectiveThemeNow().accent);
   const srcDoc = useMemo(() => buildSrcdoc(html, { kitSource: KIT, headExtra: frameHead(cssOf(tokens() as never), { page: false, fonts: false }) }), [html]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { frame, stopped, onLoad, srcDoc: live, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, tokens, via: via ?? null, stopKey, onSession: (s) => { session.current = s; } });
+  const { frame, stopped, onLoad, srcDoc: live, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, tokens, via: via ?? null, stopKey, page, onSession: (s) => { session.current = s; } });
   useProxyHandshakeTimeout(via, sessionTokenRef, ackedTokenRef, stopped, fallback, proxyAttempt, attemptRef);
   const session = useRef<{ sendEvent(e: string, d: unknown): void } | null>(null);
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; frameEl.current = el; }, [frame, frameEl]);
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; return; } session.current?.sendEvent("props", props); }, [JSON.stringify(props)]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (stopped === "unnamed") onPageStopped(); }, [stopped]); // eslint-disable-line react-hooks/exhaustive-deps
   if (stopped === "unnamed") return <p className="embed-said error" role="alert">{PAGE_STOPPED_MESSAGE}</p>;
   if (stopped) return <p className="embed-said error" role="alert">«{name}» tried to leave its sealed frame and was stopped.</p>;
   if (via === undefined) return off && <FrameOffNote off={off} retry={retry} />;

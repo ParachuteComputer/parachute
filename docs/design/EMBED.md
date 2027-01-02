@@ -236,6 +236,8 @@ refused, so it is not named or stopped: it becomes the proxy's static page, whic
 
 A stopped embed stays stopped while its page is open, also when a self-test that fails takes it off the page and a later
 one that passes draws it again. Opening the page again (or its Stop, then Open), or the embed's own Revoke and then Allow, starts it.
+A stopped frame has no session with the shell. A page left before the shell could say which of its frames tried counts as
+stopped with none named: opened again, its embeds from someone else's vaults wait at Review.
 
 ### When it can't run
 

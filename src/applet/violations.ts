@@ -32,31 +32,36 @@ const stops = new Map<string, Stop>();
 const stopListeners = new Set<() => void>();
 /** How this frame was stopped, or false. */
 export const stoppedAs = (frame: string): Stop | false => stops.get(frame) ?? false;
-export const stopFrame = (frame: string, how: Stop) => { stops.set(frame, how); stopListeners.forEach((f) => f()); };
+/** Stop it. How it was stopped first stays. */
+export const stopFrame = (frame: string, how: Stop) => { if (stops.has(frame)) return; stops.set(frame, how); stopListeners.forEach((f) => f()); };
 // judged now, a moment after the refusal: opened again meanwhile, it isn't the one that was refused
-const judging = new Set<{ frame: string }>();
-/** Stop this frame unless another one navigated (`judge`, by its `id`), also when it has left the page meanwhile. */
-export async function stopIfIts(frame: string, id: string): Promise<boolean> {
-  const mine = { frame };
+const judging = new Set<{ frame: string; page?: string }>();
+/** Stop this frame unless another one navigated (`judge`, by its `id`), also when it has left the screen meanwhile. `page`:
+ *  the page it is an embed of, held (`holdPage`) when no one frame could be named. */
+export async function stopIfIts(frame: string, id: string, page?: string): Promise<boolean> {
+  const mine = { frame, page };
   judging.add(mine);
   const who = await judge(id);
   if (!judging.delete(mine) || who === "other") return false;
+  if (who === "unnamed" && page) holdPage(page);
   stopFrame(frame, who === "mine" ? "named" : "unnamed");
   return true;
 }
-/** Forget the stop of the frame named `under`, and of each named under it (`under|…`). */
+/** Forget the stop of the frame named `under`, and of each named under it (`under|…`). One still being judged hasn't been
+ *  named, and now won't be: its page is held, so leaving it at once doesn't start it all again. */
 export const forgetStops = (under: string) => {
   const its = (k: string) => k === under || k.startsWith(`${under}|`);
   for (const k of [...stops.keys()]) if (its(k)) stops.delete(k);
-  for (const j of [...judging]) if (its(j.frame)) judging.delete(j);
+  for (const j of [...judging]) if (its(j.frame)) { judging.delete(j); if (j.page) holdPage(j.page); }
   stopListeners.forEach((f) => f());
 };
 export const subscribeStops = (cb: () => void) => { stopListeners.add(cb); return () => { stopListeners.delete(cb); }; };
 
 // ── pages stopped when no one frame could be named: when they open again, what came from someone else's vaults waits ──
 const heldPages = new Map<string, Set<string>>();
-/** Every embed of this page from someone else's vault waits at Review until the person allows it again. */
-export const holdPage = (page: string) => { if (!heldPages.has(page)) heldPages.set(page, new Set()); };
+/** Every embed of this page from someone else's vault waits at Review until the person allows it again, also one allowed
+ *  since an earlier stop. */
+export const holdPage = (page: string) => { heldPages.set(page, new Set()); };
 /** Is this embed waiting (the page was stopped and the person hasn't allowed it again since)? */
 export const pageHeld = (page: string, name: string) => !!heldPages.get(page) && !heldPages.get(page)!.has(name);
 /** The person allowed it again. */

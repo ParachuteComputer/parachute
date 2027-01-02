@@ -167,7 +167,7 @@ export function useProxyTransport(opts: {
   useLayoutEffect(() => {
     if (via) attemptLoadedRef.current = false;
   }, [via, stopped]);
-  const armSession = useCallback((doc: string) => {
+  const armSession = useCallback((doc: string | null) => {
     sessionDocRef.current = doc;
     setArmed(doc);
   }, []);
@@ -288,7 +288,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   /** The sandbox proxy's origin (sandboxTransport.ts `useSandboxOrigin`), fixed for the frame's life: the document runs
    *  there. None: it is the frame's srcdoc. */ via?: string | null;
   /** Which frame this is to the screen that holds it (`useOpening`, and its code): its stop outlasts this mount, which ends
-   *  when the self-test's gate closes. None: the stop is this mount's. */ stopKey?: string }) {
+   *  when the self-test's gate closes. None: the stop is this mount's. */ stopKey?: string;
+  /** The page this frame is an embed of: held when it stops and no one frame could be named (violations.ts `holdPage`). */ page?: string }) {
   const via = opts.via ?? null;
   const frame = useRef<HTMLIFrameElement>(null);
   const session = useRef<Session | null>(null);
@@ -312,11 +313,12 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const id = useRef(`f${Math.random().toString(36).slice(2)}`);
   const tokensRef = useRef(opts.tokens ?? tokensNow);
   useLayoutEffect(() => { tokensRef.current = opts.tokens ?? tokensNow; }, [opts.tokens]);
-  const { srcDoc, router, grant, stopOnViolation } = opts;
+  const { srcDoc, router, grant, stopOnViolation, page } = opts;
+  const halted = !!stopped;
   const proxy = useProxyTransport({
     via,
     srcDoc,
-    stopped: !!stopped,
+    stopped: halted,
     frame,
     id: id.current,
     onReset: () => { loaded.current = null; session.current?.close(); setAnswered(false); },
@@ -369,6 +371,9 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   }, [srcDoc, router, grant, mount]);
 
   useEffect(() => {
+    // stopped: no frame is drawn, so it has no session (nor what a host makes for one: an applet's servers, its sign-ins)
+    // and judges no later refusal. Started again, it is a fresh frame, given its document once its session listens
+    if (halted) { loaded.current = null; armSession(null); return; }
     const activeToken = via ? docToken : null;
     // targetOrigin must be "*": a sandboxed srcdoc frame's origin is opaque (and so is the proxy's frame)
     const post = via
@@ -392,7 +397,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       if (!stopOnViolation) return;
       if (own) { s?.close(); resetProxy(); stopFrame(stopKey, "named"); return; }
       // stop this frame if it is the one that navigated, or if no one frame can be named
-      void stopIfIts(stopKey, id.current).then((its) => { if (its) s?.close(); });
+      void stopIfIts(stopKey, id.current, page).then((its) => { if (its) s?.close(); });
     };
     const onMessage = (e: MessageEvent) => {
       if (!s) return;
@@ -454,7 +459,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       if (sheet !== sheetSent) { sheetSent = sheet; s.sendEvent("sheet", sheet); }
     });
     return () => { disarmSession(); s?.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
-  }, [srcDoc, router, grant, stopOnViolation, stopKey, via, docToken, docLoaded, resetProxy, liveProxy, armSession, disarmSession, readMessage, postTo, deliverDoc, sendScheme]);
+  }, [srcDoc, router, grant, stopOnViolation, stopKey, page, halted, via, docToken, docLoaded, resetProxy, liveProxy, armSession, disarmSession, readMessage, postTo, deliverDoc, sendScheme]);
 
   const onLoad = useCallback((e: SyntheticEvent<HTMLIFrameElement>) => {
     const el = e.currentTarget;

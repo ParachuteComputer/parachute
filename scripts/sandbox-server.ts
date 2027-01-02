@@ -9,9 +9,12 @@ import { sandboxHeaders } from "../src/applet/sandboxOrigin";
 const read = (name: string) => readFileSync(join(import.meta.dirname, "..", "sandbox", name));
 const FILES: Record<string, string> = { "/sandbox.html": "sandbox.html", "/sandbox.js": "sandbox.js" };
 
-/** The path a request asks for, decoded, or null: one that can't be read (`/%ZZ`, `//`), which is answered 400. */
+/** The path a request asks for, decoded, or null, which is answered 400: one that can't be read (`/%ZZ`), a whole address
+ *  (`http://…`), or one that starts as another host's would (`//vault/x`, `/\vault/x`) and so could be read as `/x`. */
 export function askedPath(url: string | undefined): string | null {
-  try { return decodeURIComponent(new URL(url ?? "/", "http://x").pathname); } catch { return null; }
+  const asked = url ?? "/";
+  if (!asked.startsWith("/")) return null;
+  try { const path = decodeURIComponent(new URL(`http://x${asked}`).pathname); return /^\/[/\\]/.test(path) ? null : path; } catch { return null; }
 }
 
 /** How many of the last requests it remembers. */

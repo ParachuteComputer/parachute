@@ -28,12 +28,21 @@ export function fileIn(dir: string, path: string): string | null {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) && statSync(file).isFile() ? file : null;
 }
 
+/** `raw` if it is one http(s) origin, written as one: it goes into the policy, where a space, a `;` or a `*` says more. */
+function oneOrigin(raw: string): string {
+  let u: URL | null = null;
+  try { u = new URL(raw); } catch { /* said below */ }
+  // (a URL's host may hold `;`, `,`, `*` and quotes)
+  if (!u || !/^https?:$/.test(u.protocol) || u.origin !== raw || !/^[a-z0-9.:[\]-]+$/.test(u.host)) throw new Error(`the hub's origin isn't one http(s) origin: ${JSON.stringify(raw)}`);
+  return raw;
+}
+
 export async function startCloudDoor(build = "dist", hub: { origin: string } = hubState()): Promise<CloudDoor> {
-  const DIST = join(ROOT, build);
+  const hubAt = oneOrigin(hub.origin), DIST = join(ROOT, build);
   if (!existsSync(join(DIST, "hosted.json"))) throw new Error(`${build}/ isn't built: playwright.config.ts's webServer builds it, unless a server was already running on E2E_PORT (stop that one)`);
   const hosted = JSON.parse(readFileSync(join(DIST, "hosted.json"), "utf8")) as { csp: string; spa: string[]; sandbox?: string };
   // the tests' hub is on this machine in the clear: a real host's policy takes https only. Nothing else is loosened.
-  const csp = hosted.csp.replace("connect-src 'self'", `connect-src 'self' ${hub.origin} ${hub.origin.replace(/^http/, "ws")}`);
+  const csp = hosted.csp.replace("connect-src 'self'", `connect-src 'self' ${hubAt} ${hubAt.replace(/^http/, "ws")}`);
   const seen: string[] = [];
   let slowMs = 0;
   const server: Server = createServer((req, res) => {
@@ -41,7 +50,7 @@ export async function startCloudDoor(build = "dist", hub: { origin: string } = h
     const send = (status: number, type: string, body: string | Buffer) => { res.writeHead(status, { "content-type": type, "content-security-policy": csp, "cache-control": "no-store" }); res.end(body); };
     if (path === null) return send(400, "text/plain", "bad request");
     seen.push(`${req.method} ${path}`);
-    if (path === "/.well-known/parachute-account") return void setTimeout(() => send(200, "application/json", JSON.stringify({ issuer: hub.origin, door: "cloud", account_mcp_endpoint: `${hub.origin}/account/mcp`, vault_url_template: `${hub.origin}/vault/{name}` })), slowMs);
+    if (path === "/.well-known/parachute-account") return void setTimeout(() => send(200, "application/json", JSON.stringify({ issuer: hubAt, door: "cloud", account_mcp_endpoint: `${hubAt}/account/mcp`, vault_url_template: `${hubAt}/vault/{name}` })), slowMs);
     if (KEPT.some((k) => k.test(path))) return send(503, "application/json", JSON.stringify({ error: "route_missing" }));
     const file = fileIn(DIST, path);
     if (file) return send(200, TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
