@@ -1,4 +1,4 @@
-/* Literata: Copyright 2017 The Literata Project Authors. Instrument Sans: Copyright 2022 The Instrument Sans Project Authors. Fraunces: Copyright 2020 The Fraunces Project Authors. SIL Open Font License 1.1 (licenses/). */
+/*! Literata: Copyright 2017 The Literata Project Authors. Instrument Sans: Copyright 2022 The Instrument Sans Project Authors. Fraunces: Copyright 2020 The Fraunces Project Authors. SIL Open Font License 1.1 (licenses/). */
 /* Core carried faces for the shell (the same faces as FONTS_CSS in src/theme/fonts.ts, which sealed frames get).
    `?inline`, here and in fonts/<look>.css: each face is a data: URL in the sheet, not a file of its own. A file is
    fetched only when text first uses it, so an italic not seen yet would be missing offline; and an applet's first paint,

@@ -363,7 +363,7 @@ describe("theme resolution precedence & device overrides", () => {
     document.head.innerHTML = "";
     seedHome({ personalTheme: hostile, bundle: { contract: 1, id: "h", name: "H", sources: [], theme: hostile } });
     applyToDocument();
-    // the shell adds no inline <style> or <link> elements (motion.css and fonts.css are static imports in src/main.tsx)
+    // the shell adds no <style>, and under Paper no <link> (motion.css and fonts.css are static imports in src/main.tsx)
     expect([...document.querySelectorAll("style, link[rel=stylesheet]")].map((e) => e.id)).toEqual([]);
     // and src/theme/motion.css matches MOTION_CSS (used inside frames) exactly
     const norm = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s*([{:;,}])\s*/g, "$1").replace(/\s+/g, " ").trim();

@@ -57,7 +57,6 @@ import {
   typeStepCss,
 } from "./theme";
 import { loadLookFonts, loadedLookFonts, lookFacesFor } from "./fonts";
-import type { PaletteName } from "./derive";
 import { linkLookSheet } from "./lookSheets";
 import { paletteOf } from "./looks";
 import {
@@ -479,17 +478,12 @@ export const tokensNow = (): Tokens => tokensOf(effectiveThemeNow(), !!darkQuery
  *  applet's screen) hold these beside the carried ones; a change is a `fonts` event to a frame. */
 export const lookFontsNow = (): string => lookFacesFor(cssOf(tokensNow()));
 
-/** Load a Look's own faces: its sheet into the shell's document, its `data:` chunk for the sealed frames. Neither waits
- *  for the other, and one that failed is asked again by the next call. */
-function loadLook(id: PaletteName): Promise<unknown> {
-  linkLookSheet(id);
-  return loadLookFonts(id);
-}
-
-/** Load every bundled Look's faces (Settings → Look: each tile is drawn in its Look's own), into the shell's document. */
+/** Load every bundled Look's faces (Settings → Look: each tile is drawn in its Look's own): its sheet into the shell's
+ *  document, and its chunk for the sealed frames, so a tap on a tile reaches them at once, offline too. */
 export function loadEveryLookFonts(): void {
+  PALETTE_NAMES.forEach(linkLookSheet);
   // the ones that load are drawn, whichever doesn't (offline, a build gone)
-  void Promise.allSettled(PALETTE_NAMES.map(loadLook)).then(() => bump());
+  void Promise.allSettled(PALETTE_NAMES.map((id) => loadLookFonts(id))).then(() => bump());
 }
 
 /** The person's own theme (or the active previewed look) as this screen would draw it (its Daylight, its reduced
@@ -571,8 +565,9 @@ export function applyToDocument() {
   const t = tokensNow();
   const safe = safeTokensNow(t);
   const pal = paletteOf(effectiveThemeNow());
-  // the Looks' own faces in the shell: every chunk loaded (the drawn Look's, and each one Settings → Look shows), keyed
-  // by which are loaded rather than by their ~MB of text
+  // the Look's own faces in the shell (ahead of the check below: a tap on the same Look asks again for a sheet that failed)
+  linkLookSheet(pal);
+  // the Looks' faces for the frames, keyed by which chunks are loaded rather than by their ~MB of text
   const looksLoaded = loadedLookFonts().join(",");
   const css = JSON.stringify([now.from, t, safe, looksLoaded]);
   if (css === appliedCss) return;
@@ -585,10 +580,9 @@ export function applyToDocument() {
   for (const [k, v] of Object.entries(SPACE)) s.setProperty(`--${k}`, `${v}px`);
   s.setProperty("--row", "calc(var(--size) * 3.5)");
   s.setProperty("color-scheme", t.scheme);
-  // The shell's motion and core font sheets are static CSS imported by src/main.tsx (motion.css, fonts.css), and each
-  // Look's own faces are a linked sheet (lookSheets.ts): the shell has no inline <style>.
+  // The shell has no inline <style>: its motion and core faces are static sheets (motion.css, fonts.css, src/main.tsx).
   // Bumping when the chunk resolves lets sealed frames (FrameHost, AppletFrame) pick up the Look's data: URL faces.
-  void loadLook(pal).then(() => { if (loadedLookFonts().join(",") !== looksLoaded) bump(); }, () => {});
+  void loadLookFonts(pal).then(() => { if (loadedLookFonts().join(",") !== looksLoaded) bump(); }, () => {});
   document.documentElement.dataset.motion = t.motion;
   document.documentElement.dataset.hour = t.hour;
   document.documentElement.dataset.look = t.look;

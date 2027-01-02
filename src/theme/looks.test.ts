@@ -460,7 +460,7 @@ describe("Bundled Look faces (SIL OFL 1.1, T-1256)", () => {
       [...css.matchAll(/@font-face\s*\{([^}]+)\}/g)]
         .map((m) => m[1].replace(/\s*([:;,{])\s*/g, "$1").replace(/src:url\([^)]+\)/g, "src:URL").replace(/;$/, "").trim())
         .sort();
-    const oflNotices = (css: string) => [...css.matchAll(/\/\*[^*]*SIL Open Font License 1\.1[^*]*\*\//g)].map((m) => m[0].replace(/\s+/g, " ").trim());
+    const oflNotices = (css: string) => [...css.matchAll(/\/\*[^*]*SIL Open Font License 1\.1[^*]*\*\//g)].map((m) => m[0].replace("/*!", "/*").replace(/\s+/g, " ").trim()); // (`!` keeps it in the built sheet)
     const checkUrls = (file: string) => {
       const expanded = expandCss(file);
       // (`?inline`: a face in the sheet itself is there offline, and in a frame's first paint, before any text drew it)
@@ -483,7 +483,7 @@ describe("Bundled Look faces (SIL OFL 1.1, T-1256)", () => {
       const lookFile = join(FONT_DIR, `${id}.css`);
       const lookCss = checkUrls(lookFile);
       expect(normFaces(lookCss), id).toEqual(normFaces(c.css));
-      for (const n of oflNotices(c.css)) expect(lookCss, `${id}: ${n}`).toContain(n);
+      for (const n of oflNotices(c.css)) expect(oflNotices(lookCss), id).toContain(n);
     }
   });
 });

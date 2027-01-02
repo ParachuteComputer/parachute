@@ -1,6 +1,6 @@
 # Dropping `'unsafe-inline'` (Option C, PR 4): Audit and Plan
 
-Status: **Slice 1 is done** (2027-01-01) and **slice 7 is done except the policy itself** (2027-01-02); what was found is under each in §6. The rest is a research report and plan, written by reading the code only, not reviewed.
+Status: **Slice 1 is done** (2027-01-01) and **slice 7 is done except the policy itself** (2027-01-02); what was found is under each in §6, and the sections before it describe the code before them. The rest is a research report and plan, written by reading the code only, not reviewed.
 Inspected commit: `9045e9ab` (`next`, after PRs #465, #466, and #467).
 Tracks high #2 in [AUDIT-app-trust.md](../../AUDIT-app-trust.md#L13-L15) and PR 4 in [APPLET-ORIGIN.md](APPLET-ORIGIN.md).
 

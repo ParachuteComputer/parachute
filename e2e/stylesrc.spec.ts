@@ -125,16 +125,20 @@ test("shell runs under style-src 'self' across all 5 Looks with zero violations 
   }
 });
 
-test("a Look's sheet that failed to load is asked for again the next time the Look is drawn", async ({ page }) => {
+test("a Look's sheet that failed to load is asked for again the next time the Look is tapped, the Look on already or not", async ({ page }) => {
   let asked = 0;
-  await page.route(/\/assets\/ink-[^/]*\.css$/, (r) => (++asked === 1 ? r.abort() : r.continue()));
+  await page.route(/\/assets\/ink-[^/]*\.css$/, (r) => (++asked <= 2 ? r.abort() : r.continue()));
   await page.goto("/settings/look", { waitUntil: "networkidle" });
   const inter = () => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Inter"));
   expect(asked).toBe(1);
   expect(await inter(), "the failed sheet's faces").toBe(false);
-  await page.getByRole("group", { name: "Bundled looks" }).getByRole("button", { name: /^ink\b/i }).click();
-  await expect.poll(inter, "after the next switch").toBe(true);
-  expect(asked).toBe(2);
+  const ink = page.getByRole("group", { name: "Bundled looks" }).getByRole("button", { name: /^ink\b/i });
+  await ink.click();
+  await expect.poll(() => asked, "switching to it").toBe(2);
+  expect(await inter()).toBe(false);
+  await ink.click();
+  await expect.poll(inter, "tapping it again").toBe(true);
+  expect(asked).toBe(3);
 });
 
 /** The sheets the worker keeps. */
