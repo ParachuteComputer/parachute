@@ -18,7 +18,7 @@ export function askedPath(url: string | undefined): string | null {
   if (!/^\/(?![/\\])/.test(asked)) return null;
   // judge the path as sent, not after URL normalization (which would fold `/%2Fa/../x` into `/x`)
   const raw = asked.split(/[?#]/)[0];
-  if (/%2f|%5c/i.test(raw)) return null;
+  if (/%2f|%5c|\\/i.test(raw)) return null;
   try { const path = decodeURIComponent(raw); return /^\/[/\\]|[/\\]\.\.?(?:[/\\]|$)/.test(path) ? null : path; } catch { return null; }
 }
 
