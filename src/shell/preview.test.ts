@@ -45,7 +45,7 @@ it("doesn't start on a build with no hosted.json, a linked one, a pipe, or one t
   declare(null);
   renameSync(at, join(dist, "other.json"));
   symlinkSync(join(dist, "other.json"), at);
-  await expect(start()).rejects.toThrow(/No build to preview: .*ELOOP/);
+  await expect(start()).rejects.toThrow(/it is a link/);
   rmSync(at);
   execFileSync("mkfifo", [at]);
   await expect(start()).rejects.toThrow(/isn't a regular file/);

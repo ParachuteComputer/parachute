@@ -50,7 +50,7 @@ function declared({ root, build }: PreviewServer["config"]) {
       if (!fstatSync(fd).isFile()) throw new Error("it isn't a regular file");
       return readManifest(readFileSync(fd, "utf8"));
     } finally { closeSync(fd); }
-  } catch (e) { throw new Error(`No build to preview: ${at} can't be used (${(e as Error).message}). Run npm run build first.`, { cause: e }); }
+  } catch (e) { throw new Error(`No build to preview: ${at} can't be used (${(e as NodeJS.ErrnoException).code === "ELOOP" ? "it is a link" : (e as Error).message}). Run npm run build first.`, { cause: e }); }
 }
 
 // The sandbox proxy beside the dev and preview servers, when its origin is on this machine. It starts once the app's

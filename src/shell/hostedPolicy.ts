@@ -54,7 +54,7 @@ export const headerOf = (policy: Policy) => Object.entries(policy).map(([k, v]) 
 export function framing(app: Policy, sandbox: string | null): Policy {
   const own = policyOf(Object.entries(app));
   if (sandbox === null) return own;
-  if (!parseSandboxOrigin(sandbox)) throw new Error(`the policy can't frame ${JSON.stringify(sandbox)}: it isn't an origin the sandbox proxy can be at`);
+  if (!parseSandboxOrigin(sandbox)) throw new Error(`the policy can't frame ${JSON.stringify(sandbox)}: it isn't an origin frames can run on`);
   if (!own["frame-src"]) throw new Error("the app's policy has no frame-src to add PARACHUTE_SANDBOX_ORIGIN to");
   return { ...own, "frame-src": `${own["frame-src"]} ${sandbox}` };
 }
