@@ -474,6 +474,7 @@ describe("Bundled Look faces (SIL OFL 1.1, T-1256)", () => {
 
     const coreFile = join(process.cwd(), "src", "theme", "fonts.css");
     const coreCss = checkUrls(coreFile);
+    expect(coreCss).toContain("/*! Literata: Copyright"); // (the minifier drops a notice without the `!`)
     expect(normFaces(coreCss)).toEqual(normFaces(FONTS_CSS));
     expect(oflNotices(coreCss)[0]).toBe(oflNotices(FONTS_CSS)[0]);
 
@@ -483,7 +484,10 @@ describe("Bundled Look faces (SIL OFL 1.1, T-1256)", () => {
       const lookFile = join(FONT_DIR, `${id}.css`);
       const lookCss = checkUrls(lookFile);
       expect(normFaces(lookCss), id).toEqual(normFaces(c.css));
-      for (const n of oflNotices(c.css)) expect(oflNotices(lookCss), id).toContain(n);
+      for (const n of oflNotices(c.css)) {
+        expect(oflNotices(lookCss), id).toContain(n);
+        expect(lookCss, id).toContain(n.replace("/*", "/*!"));
+      }
     }
   });
 });

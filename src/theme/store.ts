@@ -311,6 +311,7 @@ export function startPreview(spec: { name: string; raw: Record<string, unknown>;
   const sheet = spec.sheet ?? (spec.body ? sheetSourceOf(spec.body) : "");
   preview = { name: spec.name, raw, theme, showing: "preview", source: spec.source, sheet, ...(spec.body ? { body: spec.body } : {}), ...(spec.noteId ? { noteId: spec.noteId } : {}), vault: homeVault()?.key ?? null, seq: ++previewSeq };
   if (spec.noteId) dismissOfferedLook(spec.noteId);
+  appliedCss = ""; // (a tap on the Look already on asks again for faces that failed to load)
   bump();
 }
 
@@ -565,8 +566,6 @@ export function applyToDocument() {
   const t = tokensNow();
   const safe = safeTokensNow(t);
   const pal = paletteOf(effectiveThemeNow());
-  // the Look's own faces in the shell (ahead of the check below: a tap on the same Look asks again for a sheet that failed)
-  linkLookSheet(pal);
   // the Looks' faces for the frames, keyed by which chunks are loaded rather than by their ~MB of text
   const looksLoaded = loadedLookFonts().join(",");
   const css = JSON.stringify([now.from, t, safe, looksLoaded]);
@@ -582,6 +581,7 @@ export function applyToDocument() {
   s.setProperty("color-scheme", t.scheme);
   // The shell has no inline <style>: its motion and core faces are static sheets (motion.css, fonts.css, src/main.tsx).
   // Bumping when the chunk resolves lets sealed frames (FrameHost, AppletFrame) pick up the Look's data: URL faces.
+  linkLookSheet(pal);
   void loadLookFonts(pal).then(() => { if (loadedLookFonts().join(",") !== looksLoaded) bump(); }, () => {});
   document.documentElement.dataset.motion = t.motion;
   document.documentElement.dataset.hour = t.hour;

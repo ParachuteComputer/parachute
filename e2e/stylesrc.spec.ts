@@ -135,7 +135,7 @@ test("a Look's sheet that failed to load is asked for again the next time the Lo
   const ink = page.getByRole("group", { name: "Bundled looks" }).getByRole("button", { name: /^ink\b/i });
   await ink.click();
   await expect.poll(() => asked, "switching to it").toBe(2);
-  expect(await inter()).toBe(false);
+  await expect(page.locator('link[data-look-sheet="ink"]'), "the failed link is gone").toHaveCount(0);
   await ink.click();
   await expect.poll(inter, "tapping it again").toBe(true);
   expect(asked).toBe(3);
