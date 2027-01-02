@@ -46,12 +46,15 @@ function declared({ root, build }: PreviewServer["config"]) {
   const at = resolve(root, build.outDir, "hosted.json");
   try {
     // The build folder itself is trusted (whoever can replace it can replace the build); the file in it must not be a link.
-    // O_NOFOLLOW isn't on Windows, so the opened file is also matched against an lstat of the name.
+    // A link is refused before anything is opened (on Windows, opening one can reach a network share). O_NOFOLLOW isn't on
+    // Windows, so the opened file is also matched to that lstat, in case the name was swapped in between.
+    const before = lstatSync(at);
+    if (before.isSymbolicLink()) throw Object.assign(new Error("it is a link"), { code: "ELOOP" });
     const fd = openSync(at, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
-      const st = fstatSync(fd), before = lstatSync(at);
+      const st = fstatSync(fd);
       if (!st.isFile()) throw new Error("it isn't a regular file");
-      if (before.isSymbolicLink() || st.ino !== before.ino || st.dev !== before.dev) throw Object.assign(new Error("it is a link"), { code: "ELOOP" });
+      if (st.ino !== before.ino || st.dev !== before.dev) throw Object.assign(new Error("it is a link"), { code: "ELOOP" });
       return readManifest(readFileSync(fd, "utf8"));
     } finally { closeSync(fd); }
   } catch (e) { throw new Error(`No build to preview: ${at} can't be used (${(e as NodeJS.ErrnoException).code === "ELOOP" ? "it is a link" : (e as Error).message}). Run npm run build first.`, { cause: e }); }
