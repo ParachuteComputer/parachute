@@ -338,6 +338,36 @@ describe("public/sw.js — legacy migration and offline app shell (F-06)", () =>
     expect(sw.fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("caches lazy Look CSS chunks and WOFF2 fonts under /assets/* and serves them offline, warming past 40 URLs", async () => {
+    const sw = createSwHarness();
+    sw.fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith(".css")) return makeResponse("@font-face{font-family:Inter}", { contentType: "text/css" });
+      if (url.endsWith(".woff2")) return makeResponse("wOF2", { contentType: "font/woff2" });
+      return makeResponse("ok", { contentType: "text/javascript" });
+    });
+
+    const cssReq = makeRequest(`${sw.origin}/assets/ink-abc.css`);
+    const fontReq = makeRequest(`${sw.origin}/assets/inter-def.woff2`);
+    await sw.dispatch("fetch", { request: cssReq });
+    await sw.dispatch("fetch", { request: fontReq });
+    expect(sw.fetchMock).toHaveBeenCalledTimes(2);
+
+    // Offline reload serves both the lazy Look CSS and its font file from cache
+    sw.fetchMock.mockRejectedValue(new TypeError("offline"));
+    const cssOffline = await sw.dispatch("fetch", { request: cssReq });
+    const fontOffline = await sw.dispatch("fetch", { request: fontReq });
+    expect(await cssOffline.response?.text()).toBe("@font-face{font-family:Inter}");
+    expect(await fontOffline.response?.text()).toBe("wOF2");
+    expect(sw.fetchMock).toHaveBeenCalledTimes(2);
+
+    // WARM_ASSETS warms beyond the old 40-item cap so lazy CSS and WOFF2 files are not dropped
+    const many = Array.from({ length: 45 }, (_, i) => `/assets/f-${i}.woff2`);
+    sw.fetchMock.mockImplementation(async () => makeResponse("wOF2", { contentType: "font/woff2" }));
+    await sw.dispatch("message", { data: { type: "WARM_ASSETS", urls: many } });
+    expect(sw.store.get("parachute-shell-v1")?.has("/assets/f-44.woff2")).toBe(true);
+  });
+
   it("NEVER intercepts or caches API, vault, oauth, account, mcp, sw.js, POST, authorized, or cross-origin requests", async () => {
     const sw = createSwHarness();
     const bypassRequests: FakeRequest[] = [

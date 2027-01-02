@@ -2,12 +2,12 @@
 // Literata (a book serif, for reading: notes, the journal, a record's body) and Instrument Sans (a quiet grotesk, for the
 // app's own words: labels, buttons, the bar). All three SIL OFL 1.1, the licence
 // shipped with the app (public/licenses/), the same files as the docs site, Latin-1 with common punctuation (LATIN below): a
-// letter outside it (ł, č, Greek, Cyrillic) is drawn in the next font of the stack, as before. They are in the app's code as data: URLs, so one
-// sheet serves every document: the shell's, the frame's and each applet's sealed frame, whose content policy allows
-// fonts only as `data:` (srcdoc.ts FRAME_CSP). Nothing is fetched.
+// letter outside it (ł, č, Greek, Cyrillic) is drawn in the next font of the stack, as before.
 //
-// Each other bundled Look carries its own faces in a lazy chunk (fonts/<look>.ts, `loadLookFonts` below), loaded only
-// when it is drawn, previewed or shown in Settings → Look.
+// The shell loads these statically via `fonts.css` (imported by `src/main.tsx`, served from `'self'`), and loads each
+// other bundled Look's faces via dynamic CSS `import("./fonts/<look>.css")`. The `FONTS_CSS` and `fonts/<look>.ts`
+// exports remain as `data:` URLs for sealed frames (the frame, its Bar, each applet's screen), whose content policy
+// allows fonts only as `data:` (srcdoc.ts FRAME_CSP). Nothing leaves the app's own origin.
 //
 // The theme names them first in its stacks (theme.ts DEFAULT_THEME); a theme that names other fonts gets those. Before a
 // face is ready, the text is drawn in a local font sized to it ("… fallback", for the same letters only), so nothing
@@ -36,8 +36,8 @@ const FAMILIES = [
     fallback: `@font-face{font-family:"Fraunces fallback";src:local("Georgia"),local("Noto Serif"),local("Liberation Serif"),local("DejaVu Serif");size-adjust:104%;ascent-override:94%;descent-override:25%;unicode-range:${LATIN};}` },
 ] as const;
 
-/** The faces as CSS, for a document's head: once in the shell's (store.ts). A frame's takes only what it needs
- *  (`fontsFor`, kit/frameCss.ts). */
+/** The faces as `data:` URL CSS, for sealed frames (`FrameHost.tsx` and `fontsFor` in `kit/frameCss.ts`). The shell
+ *  imports the same faces statically via `fonts.css` in `src/main.tsx`. */
 export const FONTS_CSS = NOTICE + FAMILIES.map((f) => f.files).join("") + FAMILIES.map((f) => f.fallback).join("");
 
 /** Does this CSS (a look's tokens) name the family in a font stack, as `"Literata"`, `'Literata'` or `Literata`? Its
@@ -96,10 +96,10 @@ export async function loadLookFonts(look: PaletteName): Promise<LookFontChunk> {
     let mod: { chunk: LookFontChunk };
     try {
       switch (look) {
-        case "ink": mod = await import("./fonts/ink"); break;
-        case "studio": mod = await import("./fonts/studio"); break;
-        case "gallery": mod = await import("./fonts/gallery"); break;
-        case "broadsheet": mod = await import("./fonts/broadsheet"); break;
+        case "ink": [mod] = await Promise.all([import("./fonts/ink"), import("./fonts/ink.css")]); break;
+        case "studio": [mod] = await Promise.all([import("./fonts/studio"), import("./fonts/studio.css")]); break;
+        case "gallery": [mod] = await Promise.all([import("./fonts/gallery"), import("./fonts/gallery.css")]); break;
+        case "broadsheet": [mod] = await Promise.all([import("./fonts/broadsheet"), import("./fonts/broadsheet.css")]); break;
         case "paper":
         default: mod = await import("./fonts/paper"); break;
       }

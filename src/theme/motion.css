@@ -1,0 +1,54 @@
+/* Motion tokens, compatibility aliases, and safe-surface built-in times (mirrors MOTION_CSS in src/theme/theme.ts;
+   bundleTheme.test.ts keeps the two identical). Loaded statically by src/main.tsx so the shell needs no inline <style>. */
+:root {
+  --ease-out: var(--m-ease, cubic-bezier(0.23, 1, 0.32, 1));
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --t-instant: 0ms;
+  --t-quick: var(--m-quick, 150ms);
+  --t-state: var(--m-state, 200ms);
+  --t-sheet: var(--m-sheet, 300ms);
+  --shift: 18px;
+  --t-press: var(--t-quick);
+  --t-step: 40ms;
+  --t-swap: var(--t-quick);
+  --t-page: var(--t-state);
+  --t-turn: var(--t-state);
+  --safe-t-instant: 0ms;
+  --safe-t-quick: 150ms;
+  --safe-t-state: 200ms;
+  --safe-t-sheet: 300ms;
+  --safe-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+@media (prefers-reduced-motion: reduce), (update: slow) {
+  :root {
+    --t-instant: 0ms;
+    --t-quick: 0ms;
+    --t-state: 0ms;
+    --t-sheet: 0ms;
+    --t-step: 0ms;
+    --shift: 0px;
+  }
+}
+:root[data-motion="still"], :root[data-daylight="true"] {
+  --t-instant: 0ms;
+  --t-quick: 0ms;
+  --t-state: 0ms;
+  --t-sheet: 0ms;
+  --t-step: 0ms;
+  --shift: 0px;
+}
+@media (prefers-reduced-motion: reduce), (update: slow) {
+  :root {
+    --safe-t-instant: 0ms;
+    --safe-t-quick: 0ms;
+    --safe-t-state: 0ms;
+    --safe-t-sheet: 0ms;
+  }
+}
+:root[data-motion="still"], :root[data-daylight="true"] {
+  --safe-t-instant: 0ms;
+  --safe-t-quick: 0ms;
+  --safe-t-state: 0ms;
+  --safe-t-sheet: 0ms;
+}

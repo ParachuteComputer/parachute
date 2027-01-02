@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
+import "./theme/motion.css";
+import "./theme/fonts.css";
 import App from "./shell/App";
 import { applyToDocument } from "./theme/store";
 import { registerServiceWorker } from "./services/swRegister";
