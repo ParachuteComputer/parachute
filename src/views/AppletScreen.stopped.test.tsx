@@ -246,6 +246,7 @@ describe("a frame stopped for trying to leave, through a self-test that fails an
     await allow(); await running(EMBED);
     const { holdPage } = await import("../applet/violations");
     act(() => holdPage("home|A-page"));
+    expect(at(EMBED)).toBeNull();
     await waits();
   });
 
