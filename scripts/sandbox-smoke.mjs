@@ -6,16 +6,23 @@
 //   node scripts/sandbox-smoke.mjs built   a debug build on the release protocol, the proxy the shell serves (the same three)
 //   node scripts/sandbox-smoke.mjs wait    only listens, for an app built with `--config "$(node scripts/sandbox-smoke.mjs config)"`
 //                                          and started by hand (an Android or iOS device; see the doc)
-// It needs a display. dev and built give the app an identifier of its own, so its data isn't the real app's.
+// It needs a display. On Linux, dev and built give the app a throwaway home and no D-Bus, so no data or key store of the real
+// app's is touched. macOS and Windows keep both by the program's name, whatever we set: there it runs in CI or on a test
+// account, and only when told so (SMOKE_TEST_ACCOUNT=yes).
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const PORT = Number(process.env.SMOKE_PORT || 1422), MINUTES = Number(process.env.SMOKE_MINUTES || 20);
+const PORT = 1422; // the page is built knowing it (sandbox-smoke.vite.ts)
+const MINUTES = Number(process.env.SMOKE_MINUTES || 45); // a first build is in it
 const mode = process.argv[2];
 if (!["dev", "built", "wait", "config"].includes(mode)) { console.error("usage: node scripts/sandbox-smoke.mjs dev | built | wait | config"); process.exit(2); }
-process.env.SMOKE_REPORT_TO = `http://127.0.0.1:${PORT}/report`;
+if ((mode === "dev" || mode === "built") && process.platform !== "linux" && process.env.CI !== "true" && process.env.SMOKE_TEST_ACCOUNT !== "yes") {
+  console.error("This starts Parachute on this account's own key store and web data, and clears the latter. On a test account, set SMOKE_TEST_ACCOUNT=yes."); process.exit(2);
+}
 const own = { identifier: "computer.parachute.smoke" };
 const built = { build: { beforeBuildCommand: "npx vite build --config scripts/sandbox-smoke.vite.ts --outDir dist-smoke", frontendDist: "../dist-smoke" } };
 if (mode === "config") { console.log(JSON.stringify(built)); process.exit(0); }
@@ -27,12 +34,17 @@ const server = createServer((req, res) => {
 });
 await new Promise((ok, no) => server.once("error", no).listen(PORT, "127.0.0.1", ok));
 
+const home = process.platform === "linux" && mode !== "wait" ? mkdtempSync(join(tmpdir(), "sandbox-smoke-")) : null;
+const apart = home ? { XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache"), DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent" } : {};
+// the CLI by its own file, with no shell between: cmd.exe would take the quotes out of --config's JSON
+const TAURI = fileURLToPath(new URL("../node_modules/@tauri-apps/cli/tauri.js", import.meta.url));
+
 // in a process group of its own, so what it started (Vite, the app) ends with it and nothing else does
 const group = process.platform !== "win32";
 let child = null, ended = null;
-const start = (cmd, args, env = {}) => {
+const start = (cmd, args) => {
   ended = null;
-  child = spawn(cmd, args, { stdio: "inherit", detached: group, shell: process.platform === "win32", env: { ...process.env, ...env } });
+  child = spawn(cmd, args, { stdio: "inherit", detached: group, env: { ...process.env, ...apart } });
   const mine = child;
   return new Promise((r) => mine.on("exit", (code, signal) => { if (child === mine) ended = signal ?? code; r(code); wake(); }));
 };
@@ -44,7 +56,9 @@ process.on("SIGINT", () => { stop(); process.exit(130); });
 
 const PROXY = /^(http:\/\/127\.0\.0\.1:[1-9]\d{0,4})\/sandbox\.html\?shell=(.+)$/;
 /** Why Parts stopped, if it said so. */
-const partsStopped = (r) => r.frames.filter((f) => f.title === "Parts").flatMap((f) => f.reports).find((x) => x?.status === "error")?.message ?? null;
+const partsStopped = (r) => r.frames.filter((f) => f.title === "Parts").flatMap((f) => f.reports).filter((x) => x?.status === "error").map((x) => x.message).join(" / ") || null;
+/** The dev server's own fault, with or without the proxy: its applet kit is a development build without its JSX runtime. */
+const DEV_KIT = "it imports react/jsx-runtime, and an applet can import only";
 /** What is still missing, from the page's last report. */
 function missing(r) {
   if (!r) return ["the page hasn't reported"];
@@ -59,8 +73,7 @@ function missing(r) {
   if (parts.some((f) => f.srcdoc)) out.push("Parts ran as srcdoc");
   const stopped = partsStopped(r);
   if (!stopped && !parts.some((f) => f.reports.some((x) => x?.status === "ok"))) out.push("Parts hasn't said it drew");
-  // the dev server's applet kit is a development build without its JSX runtime, with or without the proxy: said, not failed on
-  if (stopped && mode !== "dev") out.push(`Parts stopped: ${stopped}`);
+  if (stopped && !(mode === "dev" && stopped.includes(DEV_KIT))) out.push(`Parts stopped: ${stopped}`);
   if (mode === "dev") {
     const told = process.env.PARACHUTE_SANDBOX_ORIGIN || readFileSync(new URL("../src-tauri/dev-sandbox-origin.txt", import.meta.url), "utf8").trim();
     if (r.frames.some((f) => through(f) && PROXY.exec(f.src)[1] !== told)) out.push(`the proxy isn't at ${told}`);
@@ -70,9 +83,9 @@ function missing(r) {
 
 if (mode === "dev") {
   const conf = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
-  void start("npx", ["tauri", "dev", "--no-watch", "--config", JSON.stringify({ ...own, build: { beforeDevCommand: `${conf.build.beforeDevCommand} -- --config scripts/sandbox-smoke.vite.ts` } })]);
+  void start(process.execPath, [TAURI, "dev", "--no-watch", "--config", JSON.stringify({ ...own, build: { beforeDevCommand: `${conf.build.beforeDevCommand} -- --config scripts/sandbox-smoke.vite.ts` } })]);
 } else if (mode === "built") {
-  if (await start("npx", ["tauri", "build", "--debug", "--no-bundle", "--config", JSON.stringify({ ...own, ...built })])) process.exit(1);
+  if (await start(process.execPath, [TAURI, "build", "--debug", "--no-bundle", "--config", JSON.stringify({ ...own, ...built })])) process.exit(1);
   const dir = join(process.env.CARGO_TARGET_DIR || "src-tauri/target", "debug");
   const bin = ["parachute-app", "parachute", "Parachute", "parachute.exe", "Parachute.exe"].map((n) => join(dir, n)).find(existsSync);
   if (!bin) { console.error(`FAIL: no app in ${dir}`); process.exit(1); }
@@ -86,6 +99,7 @@ while (missing(last).length && ended === null && Date.now() < until) {
   await new Promise((r) => { wake = r; setTimeout(r, 2000); });
 }
 stop();
+if (home) process.on("exit", () => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
 const left = missing(last);
 console.log(JSON.stringify(last, null, 1));
 if (left.length) { console.error(`FAIL (${mode}): ${left.join("; ")}${ended !== null ? ` (it exited: ${ended})` : ""}`); process.exit(1); }

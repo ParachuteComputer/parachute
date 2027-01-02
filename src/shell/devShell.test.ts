@@ -23,7 +23,7 @@ function toldByTauri(told?: string): string {
     delete env.PARACHUTE_SANDBOX_ORIGIN;
     if (told !== undefined) env.PARACHUTE_SANDBOX_ORIGIN = told;
     const [cmd, ...args] = (conf.build.beforeDevCommand as string).split(" ");
-    return /^TOLD=(.*)$/m.exec(execFileSync(cmd, [...args, "--", "--config", config], { env, encoding: "utf8" }))![1];
+    return /^TOLD=(.*)$/m.exec(execFileSync(cmd, [...args, "--", "--config", config], { env, encoding: "utf8", stdio: "pipe" }))![1];
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 /** The policy the dev server sends with its page when told of `origin`, by directive. */
@@ -47,6 +47,9 @@ describe("tauri dev", () => {
     expect(toldByTauri("http://127.0.0.1:4174")).toBe("http://127.0.0.1:4174");
     expect((await devPolicy("http://127.0.0.1:4174"))["frame-src"]).toEqual(["about:", "http://127.0.0.1:4174"]);
   }, 30_000);
+  it("doesn't start on a remote origin: the shell's frames may be srcdoc, which could go there", () => {
+    expect(() => toldByTauri("https://frames.example")).toThrow(/tauri dev needs PARACHUTE_SANDBOX_ORIGIN at http:\/\/127/);
+  });
   it("is dev only: a release's build command and policy name no origin", () => {
     const script = (command: string) => JSON.parse(readFileSync("package.json", "utf8")).scripts[command.replace("npm run ", "")] as string;
     expect(script(conf.build.beforeDevCommand)).toContain("dev-shell");

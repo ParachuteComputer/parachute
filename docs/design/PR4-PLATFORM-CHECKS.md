@@ -34,9 +34,9 @@ It passes when all of these hold, and otherwise says which didn't:
 4. the proxy refused all four navigations (`px:violation`);
 5. Parts, a real applet frame, loaded there, said it drew, and never had a `srcdoc`.
 
-It needs a display. On a machine without one, run it in a headless compositor with its own D-Bus session
-(`WLR_BACKENDS=headless sway`, then `dbus-run-session`), or under `xvfb-run`. It gives the app its own identifier
-(`computer.parachute.smoke`), but the macOS and Windows key stores are shared by name: use a test account there.
+It needs a display. On a machine without one, run it in a headless compositor (`WLR_BACKENDS=headless sway`) or under
+`xvfb-run`. On Linux the app gets a throwaway home and no D-Bus, so the real app's data and keyring are untouched. macOS and
+Windows keep both by the program's name, so there it runs only in CI or with `SMOKE_TEST_ACCOUNT=yes`, on a test account.
 
 **The note on dev:** applets written as TSX, Parts among them, stop on the dev server with or without the proxy. Vite's
 inner kit builds inherit `NODE_ENV=development`, and the kit then calls `jsxDEV`, which React's production build doesn't
@@ -48,10 +48,10 @@ Oldest Android is API 26; its WebView updates apart from it. Run it on the oldes
 Write down `adb shell dumpsys webviewupdate`.
 
 ```sh
-node scripts/sandbox-smoke.mjs wait &       # listens on 127.0.0.1:1422
 npx tauri android build --debug --apk --target aarch64 --config "$(node scripts/sandbox-smoke.mjs config)"
 adb reverse tcp:1422 tcp:1422
 adb install -r <the APK it names>           # a test phone: it is the app's own package
+node scripts/sandbox-smoke.mjs wait &       # listens on 127.0.0.1:1422
 adb shell am start -n computer.parachute.app/.MainActivity
 ```
 
@@ -74,7 +74,8 @@ Then, by hand, with `chrome://inspect` on the app's page:
 
 ## macOS WKWebView
 
-macOS 11 is the oldest we build for. Run `node scripts/sandbox-smoke.mjs built` in a logged-in session. In CI it can be a
+macOS 11 is the oldest we build for. Run `SMOKE_TEST_ACCOUNT=yes node scripts/sandbox-smoke.mjs built`
+in a test account's logged-in session. In CI it can be a
 step in `mac.yml` after the shell tests (`macos-15`). Then, in the built app with Safari's Develop menu:
 
 1. **ATS.** No "App Transport Security" line in the console or in
@@ -91,9 +92,10 @@ If ATS refuses, the narrow fix to try is `NSAllowsLocalNetworking` in `Info.plis
 The simulator shares the Mac's loopback, so the smoke's report gets out:
 
 ```sh
-node scripts/sandbox-smoke.mjs wait &
 npx tauri ios build --debug --target aarch64-sim --ci --config "$(node scripts/sandbox-smoke.mjs config)"
-xcrun simctl install booted <Parachute.app> && xcrun simctl launch booted computer.parachute.app
+xcrun simctl install booted <Parachute.app>
+node scripts/sandbox-smoke.mjs wait &
+xcrun simctl launch booted computer.parachute.app
 ```
 
 A simulator doesn't suspend apps as a phone does, so backgrounding needs an iPhone (iOS 16, and the current one). On it
@@ -112,7 +114,7 @@ the report can't reach the Mac. Use an ordinary debug build, a vault, and Safari
 ## Windows WebView2
 
 Windows 11 with the current WebView2 runtime. Write down its version (`edge://version`, or Settings → Apps).
-Run `node scripts/sandbox-smoke.mjs built`, then look for:
+Set `SMOKE_TEST_ACCOUNT=yes` on a test account, run `node scripts/sandbox-smoke.mjs built`, then look for:
 
 1. **Firewall.** No Windows Defender Firewall prompt on first start: the server listens on `127.0.0.1` only. Test from an account
    where the app was never allowed.

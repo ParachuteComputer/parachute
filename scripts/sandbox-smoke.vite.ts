@@ -42,6 +42,6 @@ function inPage(vault: typeof VAULT, to: string) {
 
 const smoke: Plugin = {
   name: "sandbox-smoke",
-  transformIndexHtml: { order: "pre", handler: () => [{ tag: "script", injectTo: "head-prepend", children: `(${inPage.toString()})(${JSON.stringify(VAULT)}, ${JSON.stringify(process.env.SMOKE_REPORT_TO || "http://127.0.0.1:1422/report")})` }] },
+  transformIndexHtml: { order: "pre", handler: () => [{ tag: "script", injectTo: "head-prepend", children: `(${inPage.toString()})(${JSON.stringify(VAULT)}, "http://127.0.0.1:1422/report")` }] },
 };
 export default (env: unknown) => mergeConfig((typeof app === "function" ? (app as (e: unknown) => UserConfig)(env) : app) as UserConfig, { plugins: [smoke] });
