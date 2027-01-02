@@ -221,12 +221,20 @@ describe("a frame stopped for trying to leave, through a self-test that fails an
     }
   });
 
-  it("one frame loaded again since the refusal: that one is named, so leaving at once holds nothing", async () => {
+  it("so it does when one frame has loaded again by then, another before the refusal or not", async () => {
     await open(false, true);
-    refuse();
+    // one before the refusal, one after: two, so none would be named
     loadAgain(APPLET);
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    refuse(); loadAgain(EMBED);
     await leave(); await comeBack();
-    await running(APPLET); await running(EMBED);
+    await waits();
+    await allow(); await running(EMBED);
+    // past the time in which those loads count (violations.ts `judge`): one alone, while another may still load
+    await act(async () => { await new Promise((r) => setTimeout(r, 1600)); });
+    refuse(); loadAgain(APPLET);
+    await leave(); await comeBack();
+    await waits();
   });
 
   it("the page stopped with none named, its embed from someone else's vault waits there at once, also one stopped itself before", async () => {
@@ -244,10 +252,14 @@ describe("a frame stopped for trying to leave, through a self-test that fails an
     await waits();
     // allowed and running, and the page held with nothing else on it changing
     await allow(); await running(EMBED);
-    const { holdPage } = await import("../applet/violations");
+    const { holdPage, releaseFromPage } = await import("../applet/violations");
     act(() => holdPage("home|A-page"));
     expect(at(EMBED)).toBeNull();
     await waits();
+    // and allowed again, with nothing else changing either
+    act(() => releaseFromPage("home|A-page", "stats"));
+    expect(screen.queryByText(/^The page was stopped/)).toBeNull();
+    await running(EMBED);
   });
 
   it("so it does when the refusal is judged while the gate is closed, and the page left before it opens again", async () => {

@@ -44,7 +44,7 @@ describe("what the proxy's host sends", () => {
   });
   /** A path sent as written: a URL made of it here would throw first, or be changed. */
   const raw = (origin: string, path: string) => ask(origin, { path });
-  const MALFORMED = ["/%ZZ", "/%", "/%E0%A4%A", "/sandbox.html%ZZ", "//", "//vault/x", "//mcp", "/\\vault/x", "/%2Fvault/x", "/a/..//vault/x", "/a/..%2Fvault/x", "/.%2Fvault/x", "//x/sandbox.html", "http://evil.example/x", "*"];
+  const MALFORMED = ["/%ZZ", "/%", "/%E0%A4%A", "/sandbox.html%ZZ", "//", "//vault/x", "//vault/../../x", "/\\vault/../../x", "//mcp", "/\\vault/x", "/%2Fvault/x", "/a/..//vault/x", "/a/..%2Fvault/x", "/.%2Fvault/x", "//x/sandbox.html", "http://evil.example/x", "*"];
   it("is two files, GET only, under its own address only", async () => {
     const s = await startSandboxServer(0, () => ["http://localhost:1420"]);
     try {

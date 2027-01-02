@@ -9,12 +9,13 @@ import { sandboxHeaders } from "../src/applet/sandboxOrigin";
 const read = (name: string) => readFileSync(join(import.meta.dirname, "..", "sandbox", name));
 const FILES: Record<string, string> = { "/sandbox.html": "sandbox.html", "/sandbox.js": "sandbox.js" };
 
-/** The path a request asks for, decoded, or null, which is answered 400: one that can't be read (`/%ZZ`), a whole address
- *  (`http://…`), or one that starts as another host's would (`//vault/x`, `/\vault/x`) and so could be read as `/x`, or one with a
- *  step left in it once decoded (`/a/..%2Fvault/x`). */
+/** The path a request asks for, decoded, or null, which is answered 400: one that doesn't start with exactly one `/` (a
+ *  whole address, `http://…`, or another host's, `//vault/x`, `/\vault/x`), refused as it was sent, since a URL's own
+ *  reading turns `//vault/../../x` into `/x`; one that can't be read (`/%ZZ`); or one that, once decoded, starts so or has a
+ *  step left in it (`/%2Fvault/x`, `/a/..%2Fvault/x`). */
 export function askedPath(url: string | undefined): string | null {
   const asked = url ?? "/";
-  if (!asked.startsWith("/")) return null;
+  if (!/^\/(?![/\\])/.test(asked)) return null;
   try { const path = decodeURIComponent(new URL(`http://x${asked}`).pathname); return /^\/[/\\]|[/\\]\.\.?(?:[/\\]|$)/.test(path) ? null : path; } catch { return null; }
 }
 
