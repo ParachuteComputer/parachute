@@ -92,9 +92,14 @@ describe("the sandbox smoke check", () => {
     expect(code).toBe(1);
   }, 20_000);
   it("sends the kept result's mode and nothing else that is stored with it", async () => {
-    const deep = `{"mode":"sealed","extra":${"[".repeat(5000)}${"]".repeat(5000)}}`;
-    for (const kept of [JSON.stringify({ mode: "sealed", extra: "x".repeat(70 * 1024) }), deep])
+    const pass = { platform: "Linux", passedAt: "2027-01-02T00:00:00Z", appVersion: "0.9.2", userAgent: "ua", mode: "sealed" };
+    const deep = `${JSON.stringify(pass).slice(0, -1)},"extra":${"[".repeat(5000)}${"]".repeat(5000)}}`;
+    for (const kept of [JSON.stringify({ ...pass, extra: "x".repeat(70 * 1024) }), deep])
       expect((await pageSends({ "parachute.vaults.v1": "[{}]", [KEPT]: kept })).kept).toEqual({ mode: "sealed" });
+  });
+  it("calls a kept result the app wouldn't read unreadable", async () => {
+    for (const kept of [JSON.stringify({ mode: "sealed" }), JSON.stringify({ platform: "", passedAt: "x", appVersion: "1", userAgent: "u" }), "null", "{"])
+      expect((await pageSends({ "parachute.vaults.v1": "[{}]", [KEPT]: kept })).kept, kept).toEqual({ mode: "unreadable" });
   });
   it("says what the app took from a frame, and nothing a frame posts", async () => {
     const said = (status: "ok" | "error", message: string | null = null): FrameReport => ({ status, phase: null, message, stack: null, viewport: { w: 1, h: 1 } });
