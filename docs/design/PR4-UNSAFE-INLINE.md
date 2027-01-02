@@ -1,6 +1,6 @@
 # Dropping `'unsafe-inline'` (Option C, PR 4): Audit and Plan
 
-Status: **Slice 1 is done** (2027-01-01; what was found is under it in §6). The rest is a research report and plan, written by reading the code only, not reviewed.
+Status: **Slice 1 is done** (2027-01-01) and **slice 7 is done except the policy itself** (2027-01-02); what was found is under each in §6. The rest is a research report and plan, written by reading the code only, not reviewed.
 Inspected commit: `9045e9ab` (`next`, after PRs #465, #466, and #467).
 Tracks high #2 in [AUDIT-app-trust.md](../../AUDIT-app-trust.md#L13-L15) and PR 4 in [APPLET-ORIGIN.md](APPLET-ORIGIN.md).
 
@@ -219,12 +219,27 @@ Verification for Slice 1:
 
 ### Slice 7 — Shell `style-src 'self'` (separate follow-up, optional for high #2)
 
-- Move `MOTION_CSS` (`src/theme/store.ts:582-586`) into a static CSS file imported by `src/main.tsx`.
-- Move `FONTS_CSS` (`src/theme/store.ts:589-593`) into a static CSS file imported by `src/main.tsx` (keeping `FONTS_CSS` export for frames).
-- Move the 5 lazy look font chunks (`src/theme/store.ts:596-604`) to dynamic `import("./fonts/<look>.css")` so Vite injects `<link rel="stylesheet">` tags instead of inline `<style>` elements (verify offline caching in `public/sw.js` since lazy CSS chunks land under `/assets/*`).
-- Check `dist/` build output for any remaining inline `<style>` or `createElement("style")` in shell chunks, and confirm whether `vite dev` needs `style-src 'unsafe-inline'` in `server.headers` only.
-- Change `src-tauri/tauri.conf.json:30` to `"style-src": "'self'"`.
-- Test: `e2e/lookfonts.spec.ts` (all 5 Looks switch cleanly with zero `style-src` violations) + `e2e/hosted.spec.ts` + offline reload test in `e2e/web-push-offline.spec.ts`.
+**Done, except the policy itself** (2027-01-02). The shell runs clean under `style-src 'self'`; `tauri.conf.json` keeps
+`'unsafe-inline'` until no frame is srcdoc.
+
+- **Why the policy stays:** a srcdoc frame inherits the page's policy, and both apply. Under `style-src 'self'` on the
+  page, every srcdoc frame loses its inline `<style>` (the kit's sheets, the theme, an applet's own), whatever its own
+  `<meta>` allows. Srcdoc frames are still what a web build told of no sandbox origin draws, and the fallback on a device.
+  `e2e/stylesrc.spec.ts` (last test) draws one under both policies: styled as shipped, unstyled under `'self'`.
+- **Next step:** set `"style-src": "'self'"` in `tauri.conf.json` with slice 6's `script-src`, when srcdoc frames are gone. A web
+  build told of a sandbox origin could take it sooner, as slice 1 did for `script-src` (`hostedCsp`), since its frames
+  inherit `sandbox.html`'s header. Vite's dev server then needs `'unsafe-inline'` for styles in `server.headers`: it
+  injects imported CSS as `<style>`.
+- `MOTION_CSS` and `FONTS_CSS` are static sheets in the shell (`src/theme/motion.css`, `src/theme/fonts.css`, imported by
+  `src/main.tsx`); the exports stay for frames. `src/theme/bundleTheme.test.ts` and `looks.test.ts` hold the copies equal.
+- Each Look's faces are a sheet (`src/theme/fonts/<look>.css`) that `src/theme/lookSheets.ts` links. Not
+  `import("./fonts/<look>.css")`, as first planned: Vite marks an imported sheet as loaded before it arrives, so one
+  failed request left the Look without its faces until a reload.
+- The faces are `data:` URLs inside those sheets (`font-src` allows `data:`), not WOFF2 files. Files were tried: a face
+  not drawn yet (an italic) was missing offline, and an applet's first paint drew in a fallback and then moved
+  (`e2e/feel.spec.ts`, "flowing"). `public/sw.js` needed no change: it keeps the sheet, with the faces in it.
+- React `style={...}` props work under `'self'` (they go through CSSOM); the same spec shows one applied, a raw `style=`
+  attribute blocked, and no violation across the five Looks.
 
 ## 7. Risks
 
