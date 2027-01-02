@@ -34,3 +34,5 @@ dist-sandbox-web/
 # the web build told of a sandbox origin (playwright.config.ts)
 dist-proxy/
 test-results-sandbox/
+# the sandbox proxy in a real webview (scripts/sandbox-smoke.mjs)
+dist-smoke/

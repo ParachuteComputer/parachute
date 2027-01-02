@@ -107,6 +107,9 @@ const noKitSheets: Plugin = {
   },
   load: (id) => (id === "\0no-kit-sheet.css" ? "" : null),
 };
+/** A frame's code is React's production build, and its JSX must be too: without this, a build inside the dev server takes the
+ *  server's NODE_ENV and calls `jsxDEV`, which that React doesn't have. */
+const productionJsx = { jsxDev: false };
 function iifeKit(id: string, entry: string, name: string): Plugin {
   return {
     name: id,
@@ -114,7 +117,7 @@ function iifeKit(id: string, entry: string, name: string): Plugin {
     async load(resolved) {
       if (resolved !== `\0${id}`) return null;
       const out = await build({
-        configFile: false, logLevel: "silent", resolve: { alias },
+        configFile: false, logLevel: "silent", resolve: { alias }, esbuild: productionJsx,
         define: { "process.env.NODE_ENV": JSON.stringify("production") },
         plugins: [noKitSheets, react()],
         build: { write: false, minify: true, cssCodeSplit: false, lib: { entry: new URL(entry, import.meta.url).pathname, formats: ["iife"], name } },
@@ -141,7 +144,7 @@ function frameKit(): Plugin {
     async load(resolved) {
       if (resolved !== `\0${id}`) return null;
       const out = await build({
-        configFile: false, logLevel: "silent", plugins: [react()], resolve: { alias },
+        configFile: false, logLevel: "silent", plugins: [react()], resolve: { alias }, esbuild: productionJsx,
         define: { "process.env.NODE_ENV": JSON.stringify("production") },
         build: { write: false, minify: true, cssCodeSplit: false, lib: { entry: new URL("./src/frame/entry.tsx", import.meta.url).pathname, formats: ["iife"], name: "__ParachuteFrame" } },
       });

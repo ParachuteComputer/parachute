@@ -153,30 +153,62 @@ fn key_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
-/// The sandbox proxy's loopback server (sandbox_server.rs), kept for the app's life: dropping it stops it. None where
-/// it didn't start, and the shell's frames then keep their srcdoc (src/applet/sandboxTransport.ts).
-struct SandboxState(Option<sandbox_server::SandboxServer>);
+/// Where the sandbox proxy is. None where there is none, and the shell's frames then keep their srcdoc
+/// (src/applet/sandboxTransport.ts).
+enum SandboxState {
+    /// The shell's own loopback server (sandbox_server.rs), kept for the app's life: dropping it stops it.
+    Own(sandbox_server::SandboxServer),
+    /// The one Vite's dev server serves beside the app's page (vite.config.ts `sandboxPort`).
+    Dev(String),
+    None,
+}
+
+impl SandboxState {
+    fn origin(&self) -> Option<&str> {
+        match self {
+            Self::Own(server) => Some(server.origin()),
+            Self::Dev(origin) => Some(origin),
+            Self::None => None,
+        }
+    }
+}
+
+/// The proxy's origin under `tauri dev`, as Vite's dev server was told it (scripts/dev-shell.mjs): `told`
+/// (PARACHUTE_SANDBOX_ORIGIN) when set, else dev-sandbox-origin.txt's. Only one on this machine: Vite serves no other, and
+/// the page takes no other from the shell. Nor :80, which an origin doesn't name, or the self-test's own port: Vite
+/// refuses both (src/applet/sandboxOrigin.ts `parseSandboxOrigin`).
+fn dev_sandbox_origin(told: Option<String>) -> Option<String> {
+    let origin = told.filter(|o| !o.is_empty()).unwrap_or_else(|| include_str!("../dev-sandbox-origin.txt").trim().to_string());
+    let port = origin.strip_prefix("http://127.0.0.1:")?.parse::<u16>().ok()?;
+    (![0, 80, sandbox_server::NAV_PROBE_PORT].contains(&port) && origin == format!("http://127.0.0.1:{port}")).then_some(origin)
+}
 
 /// Starts the sandbox proxy on `127.0.0.1:0` for the app's own origin (its `frame-ancestors`), and lets the app's page
 /// frame that one origin: `frame-src` gains it in the policy Tauri sends with the page (manager/mod.rs `get_asset` reads
-/// the context's config as the page loads), and nothing else in the policy changes. Not under the dev server: the page's
-/// policy is then Vite's (vite.config.ts), which can't name a port picked at launch, so frames stay srcdoc there.
+/// the context's config as the page loads), and nothing else in the policy changes. Under the dev server the page's policy
+/// is Vite's (vite.config.ts), which can't name a port picked at launch: Vite serves the proxy itself, at an origin both know.
 fn start_sandbox<R: Runtime>(context: &mut tauri::Context<R>) -> SandboxState {
     if tauri::is_dev() {
-        return SandboxState(None);
+        return match dev_sandbox_origin(std::env::var("PARACHUTE_SANDBOX_ORIGIN").ok()) {
+            Some(origin) => SandboxState::Dev(origin),
+            None => {
+                log::warn!("sandbox proxy: PARACHUTE_SANDBOX_ORIGIN isn't http://127.0.0.1:<port>; frames stay srcdoc");
+                SandboxState::None
+            }
+        };
     }
     let server = match tauri::async_runtime::block_on(sandbox_server::SandboxServer::start(app_base())) {
         Ok(server) => server,
         Err(err) => {
             log::warn!("sandbox proxy: could not start ({err}); frames stay srcdoc");
-            return SandboxState(None);
+            return SandboxState::None;
         }
     };
     if !frame_src_allows(&mut context.config_mut().app.security.csp, server.origin()) {
         log::warn!("sandbox proxy: the app's policy has no frame-src to add it to; frames stay srcdoc");
-        return SandboxState(None);
+        return SandboxState::None;
     }
-    SandboxState(Some(server))
+    SandboxState::Own(server)
 }
 
 /// Adds `origin` to the policy's `frame-src`, and changes nothing else. False when there is a policy without a
@@ -202,11 +234,11 @@ fn frame_src_allows(csp: &mut Option<tauri::utils::config::Csp>, origin: &str) -
 }
 
 /// Where the sandbox proxy is (`http://127.0.0.1:<port>`), for the app's own page to load a frame's document through
-/// (src/applet/sandboxTransport.ts); null where it didn't start. The proxy's own page gets no command (capabilities/
+/// (src/applet/sandboxTransport.ts); null where there is none. The proxy's own page gets no command (capabilities/
 /// app.json is for the app's origin only: `only_the_apps_own_pages_reach_its_commands`).
 #[tauri::command]
 fn sandbox_origin(state: tauri::State<'_, SandboxState>) -> Option<String> {
-    state.0.as_ref().map(|server| server.origin().to_string())
+    state.origin().map(str::to_string)
 }
 
 /// Whether to turn WebKit's DMABUF renderer off: with NVIDIA's driver (`driver` exists) on Wayland the app can exit with
@@ -643,6 +675,29 @@ mod tests {
         }
         assert!(commands.iter().any(|c| c == "sandbox_origin"), "{commands:?}");
         tauri::async_runtime::block_on(sandbox.stop());
+    }
+
+    /// Under `tauri dev` the shell names the proxy Vite serves: the origin its dev server was told, or the one both take
+    /// when nobody says (the page's policy frames that one: src/shell/devShell.test.ts). The page's own policy stays Vite's.
+    #[test]
+    fn the_dev_shell_names_the_proxy_vite_serves() {
+        let named = |told: &str| dev_sandbox_origin(Some(told.into()));
+        assert_eq!(dev_sandbox_origin(None).as_deref(), Some("http://127.0.0.1:1421"));
+        assert_eq!(named("").as_deref(), Some("http://127.0.0.1:1421"), "empty is unset, as it is to Vite");
+        assert_eq!(named("http://127.0.0.1:4174").as_deref(), Some("http://127.0.0.1:4174"));
+        for other in ["https://frames.example", "http://localhost:1421", "http://127.0.0.1", "http://127.0.0.1:0", "http://127.0.0.1:80",
+            "http://127.0.0.1:59999", "http://127.0.0.1:99999",
+            "http://127.0.0.1:+1421", "http://127.0.0.1:1421/", "http://127.0.0.1:1421 https://evil.example"] {
+            assert_eq!(named(other), None, "{other}");
+        }
+        assert!(tauri::is_dev(), "a test build is a dev one");
+        let mut context = context::<tauri::test::MockRuntime>();
+        let before = context.config().app.security.csp.clone();
+        let sandbox = start_sandbox(&mut context);
+        assert!(!matches!(sandbox, SandboxState::Own(_)), "the dev shell starts no server of its own");
+        // whatever this test's own environment says, a remote origin (a web build's) included
+        assert_eq!(sandbox.origin(), dev_sandbox_origin(std::env::var("PARACHUTE_SANDBOX_ORIGIN").ok()).as_deref());
+        assert_eq!(context.config().app.security.csp, before);
     }
 
     /// The proxy's origin joins the app page's `frame-src` and nothing else in its policy moves (the shell keeps

@@ -97,6 +97,8 @@ Needs Node 22+.
 npm ci
 npm run dev          # the web build at http://localhost:1420 (the frame's bundle is built once at start: restart after changing src/frame)
 PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:1421 npm run dev   # the same, its frames through the sandbox proxy (docs/HOSTING.md)
+npm run tauri dev    # the app itself on that dev server, its frames through the sandbox proxy on 127.0.0.1:1421 (or PARACHUTE_SANDBOX_ORIGIN)
+node scripts/sandbox-smoke.mjs built   # the sandbox proxy in this machine's real webview (docs/design/PR4-PLATFORM-CHECKS.md)
 npm run typecheck
 npm test             # unit tests (vitest)
 npm run e2e          # Playwright on the web build, against a real hub (see below)

@@ -16,7 +16,7 @@ const SANDBOX_HTML: &[u8] = include_bytes!("../../sandbox/sandbox.html");
 const SANDBOX_JS: &[u8] = include_bytes!("../../sandbox/sandbox.js");
 /// Where the self-test's navigation probes go (src/applet/selftest/probe.ts `NAV_PROBE_URL`): the page must refuse it, and
 /// it allows frames the port this server is on.
-const NAV_PROBE_PORT: u16 = 59999;
+pub(crate) const NAV_PROBE_PORT: u16 = 59999;
 const MAX_CALLERS: usize = 32;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_DRAIN_BYTES: usize = 64 * 1024;

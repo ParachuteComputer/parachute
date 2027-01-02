@@ -4,7 +4,7 @@
   "version": "0.9.1",
   "identifier": "computer.parachute.app",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run dev:shell",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"

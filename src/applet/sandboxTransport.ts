@@ -1,9 +1,10 @@
 // The sandbox proxy (docs/design/APPLET-ORIGIN.md, Option C): a frame's document goes over postMessage to
 // sandbox/sandbox.html on an origin of its own, and runs in the proxy's own srcdoc frame there, so it never inherits the
 // app page's policy. In the shell the proxy is served on loopback (src-tauri/src/sandbox_server.rs), and the page's
-// frame-src names that one origin (lib.rs `start_sandbox`). On the web the build names it (vite.config.ts,
+// frame-src names that one origin (lib.rs `start_sandbox`); under `tauri dev` Vite's dev server serves it, and the shell says
+// where (`dev_sandbox_origin`). On the web the build names it (vite.config.ts,
 // PARACHUTE_SANDBOX_ORIGIN; docs/HOSTING.md), and there a frame runs through it or not at all. Where there is none (a web
-// build not told of one, the shell on the dev server, tests) a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token, scheme? }`, `{ px: "scheme", scheme }`, and
+// build not told of one, tests) a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token, scheme? }`, `{ px: "scheme", scheme }`, and
 // `{ px: "msg", data }` to the proxy; `{ px: "ack", token }` (sent before the inner document loads),
 // `{ px: "load", token }`, `{ px: "msg", token, data }` (the document's own, always wrapped) and
 // `{ px: "violation", token }` back.
@@ -11,6 +12,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { inShell } from "../vault/oauth";
 import { parseSandboxOrigin } from "./sandboxOrigin";
+import type { FrameReport } from "./report";
 
 /** What sandbox.js takes as the shell's origin (its ORIGIN_RE): it posts to that origin alone. */
 const SHELL_ORIGIN = /^(?:https?:\/\/[^/\s?#@]+|tauri:\/\/localhost)$/;
@@ -29,6 +31,15 @@ export type ProxyScheme = "light" | "dark";
 // playwright.sandbox.config.ts): the proxy's origin a browser test serves sandbox/ on, as the shell would give it.
 const TEST_HOOKS = import.meta.env.VITE_APPLET_TESTHOOKS === "1";
 const hooked = (): unknown => (TEST_HOOKS ? (window as unknown as { __appletTest?: { sandboxOrigin?: unknown } }).__appletTest?.sandboxOrigin : undefined);
+
+/** What the app took from a frame's document: the proxy has it, a navigation of it was refused, or its report of its run
+ *  (report.ts), each after the app's own checks (frame.tsx `useSealedFrame`). */
+export type Took = "ack" | "refused" | FrameReport;
+// Smoke seam, compiled in only by scripts/sandbox-smoke.vite.ts: the smoke check hears what the app took, and judges by that.
+const SMOKE = import.meta.env.VITE_APPLET_SMOKE === "1";
+export const tellSmoke = (frame: HTMLIFrameElement | null, took: Took) => {
+  if (SMOKE && frame) (window as unknown as { __appletSmoke?: (frame: HTMLIFrameElement, took: Took) => void }).__appletSmoke?.(frame, took);
+};
 
 /** The page's own origin as the proxy must name it, or null when it can't be named (an opaque page): no proxy then. */
 export function shellOrigin(): string | null {

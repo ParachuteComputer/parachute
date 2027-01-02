@@ -3,7 +3,7 @@
 // loopback as the shell's server does and hands its origin to the page as the shell would. No hub, no sign-in: the
 // vault the self-test waits for is a record only, at an address that can't resolve.
 // Beside it, the app as a web build told of a sandbox origin (PARACHUTE_SANDBOX_ORIGIN, docs/HOSTING.md), with no seams:
-// built and previewed, and on the dev server, each serving its own proxy (vite.config.ts).
+// built and previewed, and on the dev server as `tauri dev` starts it, each serving its own proxy (vite.config.ts).
 //   npx playwright test -c playwright.sandbox.config.ts
 import { defineConfig, devices } from "@playwright/test";
 import { testPort, webPorts } from "./e2e/sandboxPort";
@@ -28,6 +28,6 @@ export default defineConfig({
   webServer: [
     { command: `env -u PARACHUTE_SANDBOX_ORIGIN VITE_APPLET_TESTHOOKS=1 npx vite build --outDir dist-sandbox && PARACHUTE_SANDBOX_ORIGIN=not-an-origin npx vite preview --outDir dist-sandbox --port ${PORT} --strictPort`, url: `http://localhost:${PORT}`, reuseExistingServer: false, timeout: 180_000 },
     { command: `npx vite build --outDir dist-sandbox-web && PARACHUTE_SANDBOX_ORIGIN=https://frames.invalid npx vite preview --outDir dist-sandbox-web --port ${WEB.preview.app} --strictPort`, env: { PARACHUTE_SANDBOX_ORIGIN: WEB.preview.sandbox }, url: `http://localhost:${WEB.preview.app}`, reuseExistingServer: false, timeout: 180_000 },
-    { command: `npx vite --port ${WEB.dev.app} --strictPort`, env: { PARACHUTE_SANDBOX_ORIGIN: WEB.dev.sandbox }, url: `http://localhost:${WEB.dev.app}`, reuseExistingServer: false, timeout: 180_000 },
+    { command: `npm run dev:shell -- --port ${WEB.dev.app} --strictPort`, env: { PARACHUTE_SANDBOX_ORIGIN: WEB.dev.sandbox }, url: `http://localhost:${WEB.dev.app}`, reuseExistingServer: false, timeout: 180_000 },
   ],
 });
