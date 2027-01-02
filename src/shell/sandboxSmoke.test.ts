@@ -36,15 +36,15 @@ async function pageScript(port = "1422"): Promise<string> {
   const { smoke } = await import("../../scripts/sandbox-smoke.vite");
   return smoke.transformIndexHtml.handler()[0].children;
 }
-/** What that script sends each second from an app's window with `stored` in it, once a frame there has said `frameReport`. */
-async function pageSends(stored: Record<string, string>, frameReport?: unknown): Promise<ReturnType<typeof report>> {
+/** What that script sends each second from an app's window with `stored` in it, once a frame there has said `message`. */
+async function pageSends(stored: Record<string, string>, message?: unknown): Promise<ReturnType<typeof report>> {
   const { window } = new JSDOM("<iframe></iframe>", { url: "http://localhost:1420/", runScripts: "outside-only" });
   for (const [k, v] of Object.entries(stored)) window.localStorage.setItem(k, v);
   let second = () => {}, sent = "";
   Object.assign(window, { __TAURI_INTERNALS__: {}, setInterval: (f: () => void) => { second = f; }, fetch: async (_to: string, { body }: { body: string }) => { sent = body; } });
   window.eval(await pageScript());
   const source = window.document.querySelector("iframe").contentWindow;
-  if (frameReport !== undefined) window.dispatchEvent(new window.MessageEvent("message", { source, data: { type: "applet-report", report: frameReport } }));
+  if (message !== undefined) window.dispatchEvent(new window.MessageEvent("message", { source, data: message }));
   second();
   return JSON.parse(sent);
 }
@@ -77,7 +77,8 @@ describe("the sandbox smoke check", () => {
   }, 20_000);
   it("says an app has a vault of its own, whatever its kept self-test result holds", async () => {
     const vaults = { "parachute.vaults.v1": JSON.stringify([{ issuer: "https://someone.example" }]) };
-    for (const [kept, mode] of [["{", "unreadable"], ["", "unreadable"], ["null", "unreadable"], ['{"mode":7}', "unreadable"], ['{"platform":"linux"}', "sealed"]])
+    const pass = { platform: "linux", passedAt: "2026-12-31T00:00:00.000Z", appVersion: "0.9.1", userAgent: "a" };
+    for (const [kept, mode] of [["{", "unreadable"], ["", "unreadable"], ["null", "unreadable"], ["{}", "unreadable"], [JSON.stringify({ ...pass, mode: 7 }), "unreadable"], [JSON.stringify({ ...pass, userAgent: 1 }), "unreadable"], [JSON.stringify(pass), "sealed"]])
       expect((await pageSends({ ...vaults, [KEPT]: kept })), kept).toMatchObject({ taken: true, kept: { mode } });
     const { send, ended } = await waiting();
     await send(JSON.stringify(await pageSends({ ...vaults, [KEPT]: "{" })));
@@ -86,9 +87,11 @@ describe("the sandbox smoke check", () => {
     expect(code).toBe(1);
   }, 20_000);
   it("passes on a frame's report only as the app reads one: a malformed ok isn't a drawn applet", async () => {
-    const said = async (r: unknown) => (await pageSends({}, r)).frames[0].reports;
+    const said = async (r: unknown, uni = 1) => (await pageSends({}, { type: "applet-report", uni, report: r })).frames[0].reports;
     expect(await said({ status: "ok" })).toEqual([{ status: "ok", message: "" }]);
     expect(await said({ status: "error", message: "why" })).toEqual([{ status: "error", message: "why" }]);
+    expect(await said({ status: "error", message: { code: 5 } })).toEqual([{ status: "error", message: "it didn't say why" }]);
+    expect(await said({ status: "ok" }, 2)).toEqual([]);
     for (const r of [{ status: ["ok"] }, { status: "fine" }, {}, null]) expect(await said(r), JSON.stringify(r)).toEqual([]);
   });
   it("isn't built for a port that isn't one", async () => {

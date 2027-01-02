@@ -34,9 +34,9 @@ function inPage(vault: typeof VAULT, to: string) {
     // what an applet's frame says of its run: it drew, or it stopped and why (applet/report.ts)
     const own = px === "msg" ? d?.data : d;
     if (own && typeof own === "object" && (own as { type?: unknown }).type === "applet-report") {
-      const said = (own as { report?: { status?: unknown; message?: unknown } }).report;
+      const said = (own as { uni?: unknown }).uni === 1 ? (own as { report?: { status?: unknown; message?: unknown } }).report : null;
       // (one the app would refuse says nothing: a malformed "ok" isn't a drawn applet)
-      if (said?.status === "ok" || said?.status === "error") s.reports.push({ status: said.status, message: typeof said.message === "string" ? cut(said.message) : "" });
+      if (said?.status === "ok" || said?.status === "error") s.reports.push({ status: said.status, message: typeof said.message === "string" ? cut(said.message) : said.status === "ok" ? "" : "it didn't say why" });
       else logs.push("an applet's report of another shape");
     }
   });
@@ -47,8 +47,8 @@ function inPage(vault: typeof VAULT, to: string) {
   const result = (raw: string | null): { mode: string } | null => {
     if (raw === null) return null;
     try {
-      const { mode = "sealed", ...rest } = JSON.parse(raw) as { mode?: unknown };
-      if (mode === "sealed" || mode === "approved-code") return { ...rest, mode };
+      const { mode = "sealed", ...rest } = JSON.parse(raw) as Record<string, unknown>;
+      if (["platform", "passedAt", "appVersion", "userAgent"].every((k) => rest[k] && typeof rest[k] === "string") && (mode === "sealed" || mode === "approved-code")) return { ...rest, mode };
     } catch { /* not one the app can read either */ }
     return { mode: "unreadable" };
   };
