@@ -3,13 +3,13 @@
 // sign-in there, and what this device kept of it; the theme; its height; a tap to a note or an applet; Back inside it),
 // its own grant per place, and every decision on a sheet above the page. The shell's sentences say why one can't run; a
 // hostile one can't hide them.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Glyph } from "../ui/Glyph";
 import { NO_DEVICES } from "../applet/frame";
 import { Link, useNavigate } from "react-router";
 import type { Note } from "@openparachute/surface-client";
 import { FrameOffNote, PAGE_STOPPED_MESSAGE, useHostProxyOrigin, useProxyHandshakeTimeout, useSealedFrame } from "../applet/frame";
-import { forgetStops, pageHeld, releaseFromPage } from "../applet/violations";
+import { forgetStops, pageHeld, releaseFromPage, subscribeStops } from "../applet/violations";
 import { buildSrcdoc } from "../applet/srcdoc";
 import { buildKitSource } from "../applet/kits";
 import vaultClientSource from "virtual:vault-client-kit";
@@ -233,7 +233,8 @@ function EmbedPlace({ host, hostNote, embed, from, opening }: { host: VaultRecor
   const pinMoved = !!found?.pointer && !!keys && found.pointer.pointer.code !== keys.pin;
   const pageId = `${host.key}|${hostNote}`;
   // the page was stopped and no one frame could be named: what comes from someone else's vaults waits at Review
-  const held = theirsOf(place) && pageHeld(pageId, embed.name);
+  const waits = useSyncExternalStore(subscribeStops, () => pageHeld(pageId, embed.name));
+  const held = theirsOf(place) && waits;
   const run = decision === "run" && broke !== "refused" && !held;
   const name = found?.name ?? embed.name;
   const glyph = found?.glyph ?? "◇";

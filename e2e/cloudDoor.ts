@@ -32,8 +32,8 @@ export function fileIn(dir: string, path: string): string | null {
 function oneOrigin(raw: string): string {
   let u: URL | null = null;
   try { u = new URL(raw); } catch { /* said below */ }
-  // (a URL's host may hold `;`, `,`, `*` and quotes)
-  if (!u || !/^https?:$/.test(u.protocol) || u.origin !== raw || !/^[a-z0-9.:[\]-]+$/.test(u.host)) throw new Error(`the hub's origin isn't one http(s) origin: ${JSON.stringify(raw)}`);
+  // (a URL's host may hold `;`, `,`, `*` and quotes; and a policy can't name an IPv6 address)
+  if (!u || !/^https?:$/.test(u.protocol) || u.origin !== raw || !/^[a-z0-9.:-]+$/.test(u.host)) throw new Error(`the hub's origin isn't one http(s) origin: ${JSON.stringify(raw)}`);
   return raw;
 }
 

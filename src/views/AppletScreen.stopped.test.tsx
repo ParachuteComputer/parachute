@@ -83,6 +83,8 @@ const press = (b: HTMLElement) => act(async () => {
 });
 /** The page's CSP refused a frame a navigation, and can't say which. */
 const refuse = () => act(() => { document.dispatchEvent(Object.assign(new Event("securitypolicyviolation"), { effectiveDirective: "frame-src", blockedURI: "https://escape.invalid" })); });
+/** The frame's element loads, and again: it navigated. */
+const loadAgain = (sel: string) => act(() => { for (let i = 0; i < 2; i++) at(sel)!.dispatchEvent(new Event("load")); });
 const leave = () => act(async () => { screen.getByText("Leave").click(); });
 async function comeBack() { (await import("../open/mark")).markTap("/v/home/a/A-page"); await act(async () => { screen.getByText("Back to it").click(); }); }
 /** Open again, the page runs and its embed waits at Review. */
@@ -217,6 +219,34 @@ describe("a frame stopped for trying to leave, through a self-test that fails an
       await allow();
       await running(EMBED);
     }
+  });
+
+  it("one frame loaded again since the refusal: that one is named, so leaving at once holds nothing", async () => {
+    await open(false, true);
+    refuse();
+    loadAgain(APPLET);
+    await leave(); await comeBack();
+    await running(APPLET); await running(EMBED);
+  });
+
+  it("the page stopped with none named, its embed from someone else's vault waits there at once, also one stopped itself before", async () => {
+    await open(false, true);
+    const { PAGE_STOPPED_MESSAGE } = await import("../applet/frame");
+    refuse(); loadAgain(EMBED);
+    expect(await screen.findByText(EMBED_SAYS, undefined, WAIT)).toBeTruthy();
+    expect(at(APPLET)).toBeTruthy();
+    // past the time in which that load would name this refusal too (violations.ts `judge`)
+    await act(async () => { await new Promise((r) => setTimeout(r, 1600)); });
+    refuse();
+    await screen.findByText(PAGE_STOPPED_MESSAGE, undefined, WAIT);
+    expect(screen.getByText("The page was stopped while «Stats», from techne, was on it.")).toBeTruthy();
+    await leave(); await comeBack();
+    await waits();
+    // allowed and running, and the page held with nothing else on it changing
+    await allow(); await running(EMBED);
+    const { holdPage } = await import("../applet/violations");
+    act(() => holdPage("home|A-page"));
+    await waits();
   });
 
   it("so it does when the refusal is judged while the gate is closed, and the page left before it opens again", async () => {

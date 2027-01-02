@@ -1695,7 +1695,7 @@ export default function AppletScreen() {
       waits={<>Finish signing in on that page in your browser. {name} goes on once you're back.</>} unavailable={signIns.here ? undefined : OPEN_THE_APP}
       onSignIn={async () => { await signInTo(subject, signInService); signInAsked(signInService.id); setFrameRun((n) => n + 1); }} onStop={() => stopSignIn(subject, signInService)}
       onClose={() => { signInLater.current.add(signInService.id); signInAsked(signInService.id); }} />}
-    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} stopKey={stopKey} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
+    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} stopKey={stopKey} page={`${rec.key}|${entry.noteId}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}
       onSave={savePick} onCancel={() => { picking.done?.(false); setPicking(null); setPickError(null); }} error={pickError} passcode={needsPasscode ? { value: passcode, set: setPasscode } : null}

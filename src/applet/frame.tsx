@@ -289,7 +289,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
    *  there. None: it is the frame's srcdoc. */ via?: string | null;
   /** Which frame this is to the screen that holds it (`useOpening`, and its code): its stop outlasts this mount, which ends
    *  when the self-test's gate closes. None: the stop is this mount's. */ stopKey?: string;
-  /** The page this frame is an embed of: held when it stops and no one frame could be named (violations.ts `holdPage`). */ page?: string }) {
+  /** The page this frame is on, its own or the one it is an embed of: held when it stops and no one frame could be named
+   *  (violations.ts `holdPage`). */ page?: string }) {
   const via = opts.via ?? null;
   const frame = useRef<HTMLIFrameElement>(null);
   const session = useRef<Session | null>(null);
@@ -596,11 +597,12 @@ export function useProxyHandshakeTimeout(
  * proxy self-test passed, it runs through the sandbox proxy (`useHostProxyOrigin`); otherwise
  * as srcdoc, or on a web build told of the origin, not at all. Its only door is the contract session.
  */
-export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown, stopKey }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
+export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown, stopKey, page }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
   /** An applet's own screen (and Parts, which shows what an applet gets): it gets the person's stylesheet. An applet's
    *  section in Settings doesn't. */ sheet?: boolean;
   /** Whether its screen is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean;
   /** As `useSealedFrame`'s: for a screen that draws this only while the gate is open. */ stopKey?: string;
+  /** As `useSealedFrame`'s: for a page that holds embeds. */ page?: string;
   /** What the frame said of its run (report.ts). */ onReport?: (r: FrameReport) => void;
   /** This frame's element, for the shell to tell a tap in it from a tap anywhere else. */ onElement?: (el: HTMLIFrameElement | null) => void;
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {
@@ -609,7 +611,7 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   const { via, off, retry, fallback } = useHostProxyOrigin();
   // the Look's own faces are in the srcdoc as they are now (frameCss.ts fontsFor): the same moment's are what it was made with
   const { srcDoc, baked } = useMemo(() => ({ srcDoc: frameSrcDoc(html, { page: !sized, sheet }), baked: lookFontsNow() }), [html, sized, sheet]);
-  const { frame, stopped, onLoad, srcDoc: liveDoc, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, onSession, onReport, sheet, shown: via === undefined ? false : shown, fonts: baked, via: via ?? null, stopKey });
+  const { frame, stopped, onLoad, srcDoc: liveDoc, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, onSession, onReport, sheet, shown: via === undefined ? false : shown, fonts: baked, via: via ?? null, stopKey, page });
   useProxyHandshakeTimeout(via, sessionTokenRef, ackedTokenRef, stopped, fallback, proxyAttempt, attemptRef);
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;

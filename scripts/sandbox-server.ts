@@ -10,11 +10,12 @@ const read = (name: string) => readFileSync(join(import.meta.dirname, "..", "san
 const FILES: Record<string, string> = { "/sandbox.html": "sandbox.html", "/sandbox.js": "sandbox.js" };
 
 /** The path a request asks for, decoded, or null, which is answered 400: one that can't be read (`/%ZZ`), a whole address
- *  (`http://…`), or one that starts as another host's would (`//vault/x`, `/\vault/x`) and so could be read as `/x`. */
+ *  (`http://…`), or one that starts as another host's would (`//vault/x`, `/\vault/x`) and so could be read as `/x`, or one with a
+ *  step left in it once decoded (`/a/..%2Fvault/x`). */
 export function askedPath(url: string | undefined): string | null {
   const asked = url ?? "/";
   if (!asked.startsWith("/")) return null;
-  try { const path = decodeURIComponent(new URL(`http://x${asked}`).pathname); return /^\/[/\\]/.test(path) ? null : path; } catch { return null; }
+  try { const path = decodeURIComponent(new URL(`http://x${asked}`).pathname); return /^\/[/\\]|[/\\]\.\.?(?:[/\\]|$)/.test(path) ? null : path; } catch { return null; }
 }
 
 /** How many of the last requests it remembers. */

@@ -19,9 +19,14 @@ export function loadedAgain(id: string) { loads.push({ id, at: now() }); while (
  *  one ("other": carry on), or no one frame can be named ("unnamed": every frame stops). */
 export function judge(id: string, at = now()): Promise<"mine" | "other" | "unnamed"> {
   return new Promise((res) => setTimeout(() => {
-    const who = [...new Set(loads.filter((l) => l.at >= at - 1500).map((l) => l.id))];
-    res(who.length === 1 ? (who[0] === id ? "mine" : "other") : "unnamed");
+    const who = loadedSince(at - 1500);
+    res(who === null ? "unnamed" : who === id ? "mine" : "other");
   }, NAME_WAIT_MS));
+}
+/** The one frame that loaded again since then, or null: none did, or several. */
+function loadedSince(at: number): string | null {
+  const who = new Set(loads.filter((l) => l.at >= at).map((l) => l.id));
+  return who.size === 1 ? [...who][0] : null;
 }
 
 // ── frames stopped for trying to leave, by which frame each is (its opening, its code), for this window's life: the screen
@@ -35,24 +40,24 @@ export const stoppedAs = (frame: string): Stop | false => stops.get(frame) ?? fa
 /** Stop it. How it was stopped first stays. */
 export const stopFrame = (frame: string, how: Stop) => { if (stops.has(frame)) return; stops.set(frame, how); stopListeners.forEach((f) => f()); };
 // judged now, a moment after the refusal: opened again meanwhile, it isn't the one that was refused
-const judging = new Set<{ frame: string; page?: string }>();
+const judging = new Set<{ frame: string; page?: string; at: number }>();
 /** Stop this frame unless another one navigated (`judge`, by its `id`), also when it has left the screen meanwhile. `page`:
- *  the page it is an embed of, held (`holdPage`) when no one frame could be named. */
+ *  the page it is on, held (`holdPage`) when no one frame could be named. */
 export async function stopIfIts(frame: string, id: string, page?: string): Promise<boolean> {
-  const mine = { frame, page };
+  const mine = { frame, page, at: now() };
   judging.add(mine);
-  const who = await judge(id);
+  const who = await judge(id, mine.at);
   if (!judging.delete(mine) || who === "other") return false;
   if (who === "unnamed" && page) holdPage(page);
   stopFrame(frame, who === "mine" ? "named" : "unnamed");
   return true;
 }
-/** Forget the stop of the frame named `under`, and of each named under it (`under|…`). One still being judged hasn't been
- *  named, and now won't be: its page is held, so leaving it at once doesn't start it all again. */
+/** Forget the stop of the frame named `under`, and of each named under it (`under|…`). One still being judged, when
+ *  no one frame has loaded again since its refusal, never will be: its page is held, so leaving at once isn't a way out. */
 export const forgetStops = (under: string) => {
   const its = (k: string) => k === under || k.startsWith(`${under}|`);
   for (const k of [...stops.keys()]) if (its(k)) stops.delete(k);
-  for (const j of [...judging]) if (its(j.frame)) { judging.delete(j); if (j.page) holdPage(j.page); }
+  for (const j of [...judging]) if (its(j.frame)) { judging.delete(j); if (j.page && loadedSince(j.at) === null) holdPage(j.page); }
   stopListeners.forEach((f) => f());
 };
 export const subscribeStops = (cb: () => void) => { stopListeners.add(cb); return () => { stopListeners.delete(cb); }; };
@@ -61,7 +66,7 @@ export const subscribeStops = (cb: () => void) => { stopListeners.add(cb); retur
 const heldPages = new Map<string, Set<string>>();
 /** Every embed of this page from someone else's vault waits at Review until the person allows it again, also one allowed
  *  since an earlier stop. */
-export const holdPage = (page: string) => { heldPages.set(page, new Set()); };
+export const holdPage = (page: string) => { heldPages.set(page, new Set()); stopListeners.forEach((f) => f()); };
 /** Is this embed waiting (the page was stopped and the person hasn't allowed it again since)? */
 export const pageHeld = (page: string, name: string) => !!heldPages.get(page) && !heldPages.get(page)!.has(name);
 /** The person allowed it again. */

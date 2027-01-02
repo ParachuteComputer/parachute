@@ -44,7 +44,7 @@ describe("what the proxy's host sends", () => {
   });
   /** A path sent as written: a URL made of it here would throw first, or be changed. */
   const raw = (origin: string, path: string) => ask(origin, { path });
-  const MALFORMED = ["/%ZZ", "/%", "/%E0%A4%A", "/sandbox.html%ZZ", "//", "//vault/x", "//mcp", "/\\vault/x", "/%2Fvault/x", "/a/..//vault/x", "//x/sandbox.html", "http://evil.example/x", "*"];
+  const MALFORMED = ["/%ZZ", "/%", "/%E0%A4%A", "/sandbox.html%ZZ", "//", "//vault/x", "//mcp", "/\\vault/x", "/%2Fvault/x", "/a/..//vault/x", "/a/..%2Fvault/x", "/.%2Fvault/x", "//x/sandbox.html", "http://evil.example/x", "*"];
   it("is two files, GET only, under its own address only", async () => {
     const s = await startSandboxServer(0, () => ["http://localhost:1420"]);
     try {
@@ -77,9 +77,9 @@ describe("what the proxy's host sends", () => {
     const at = mkdtempSync(join(tmpdir(), "door-")), start = (origin: string) => startCloudDoor(relative(process.cwd(), at), { origin });
     writeFileSync(join(at, "hosted.json"), JSON.stringify({ csp: "default-src 'self'; connect-src 'self'", spa: [] }));
     try {
-      for (const bad of ["http://127.0.0.1:1\n", "http://127.0.0.1:1 https://other.example", "http://127.0.0.1:1/", "http://a.example;script-src", "http://*", "ws://127.0.0.1:1", "127.0.0.1:1", "null", ""])
+      for (const bad of ["http://127.0.0.1:1\n", "http://127.0.0.1:1 https://other.example", "http://127.0.0.1:1/", "http://a.example;script-src", "http://*", "ws://127.0.0.1:1", "127.0.0.1:1", "null", "", "http://[::1]:8080"])
         await expect(start(bad).then((d) => d.close()), bad).rejects.toThrow("one http(s) origin");
-      for (const good of ["http://127.0.0.1:1", "https://hub.example", "http://[::1]:8080"]) {
+      for (const good of ["http://127.0.0.1:1", "https://hub.example"]) {
         const door = await start(good);
         try { expect((await fetch(`${door.origin}/vault/x`)).headers.get("content-security-policy")).toBe(`default-src 'self'; connect-src 'self' ${good} ${good.replace(/^http/, "ws")}`); } finally { await door.close(); }
       }
