@@ -98,7 +98,7 @@ describe("the sandbox smoke check", () => {
       expect((await pageSends({ "parachute.vaults.v1": "[{}]", [KEPT]: kept })).kept).toEqual({ mode: "sealed" });
   });
   it("calls a kept result the app wouldn't read unreadable", async () => {
-    for (const kept of [JSON.stringify({ mode: "sealed" }), JSON.stringify({ platform: "", passedAt: "x", appVersion: "1", userAgent: "u" }), "null", "{"])
+    for (const kept of [JSON.stringify({ mode: "sealed" }), JSON.stringify({ platform: "L", passedAt: "x", appVersion: "1", userAgent: "u", mode: null }), JSON.stringify({ platform: "", passedAt: "x", appVersion: "1", userAgent: "u" }), "null", "{"])
       expect((await pageSends({ "parachute.vaults.v1": "[{}]", [KEPT]: kept })).kept, kept).toEqual({ mode: "unreadable" });
   });
   it("says what the app took from a frame, and nothing a frame posts", async () => {

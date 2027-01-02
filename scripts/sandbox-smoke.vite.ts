@@ -45,7 +45,7 @@ function inPage(vault: typeof VAULT, to: string) {
     try {
       const v = JSON.parse(raw) as Record<string, unknown> | null;
       const filled = (k: string) => typeof v?.[k] === "string" && v[k] !== "";
-      if (v && typeof v === "object" && filled("platform") && typeof v.passedAt === "string" && filled("appVersion") && filled("userAgent")) mode = v.mode ?? "sealed";
+      if (v && typeof v === "object" && filled("platform") && typeof v.passedAt === "string" && filled("appVersion") && filled("userAgent")) mode = v.mode === undefined ? "sealed" : v.mode;
     } catch { /* not one the app can read either */ }
     return { mode: mode === "sealed" || mode === "approved-code" ? mode : "unreadable" };
   };
