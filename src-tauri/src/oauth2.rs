@@ -1077,8 +1077,20 @@ fn challenge(res: &reqwest::Response, word: &str) -> bool {
 
 /// Connections the loopback answers at once.
 const MAX_CALLERS: usize = 32;
+/// The style inside the loopback completion page; hashed for its `content-security-policy`.
+const DONE_STYLE: &str = "body{font:18px system-ui;margin:20vh auto;max-width:22em;padding:0 1em}";
+
 /// The page the browser shows once the sign-in came back.
-const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Parachute</title><body style=\"font:18px system-ui;margin:20vh auto;max-width:22em;padding:0 1em\"><p>Go back to Parachute. You can close this tab.";
+fn done_page() -> String {
+    format!("<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Parachute</title><style>{DONE_STYLE}</style><body><p>Go back to Parachute. You can close this tab.")
+}
+
+/// The CSP for the completion page: its single `<style>` block is allowed by SHA-256 hash instead of `'unsafe-inline'`.
+fn done_csp() -> String {
+    use nostr::base64::engine::general_purpose::STANDARD;
+    let hash = STANDARD.encode(sha256::Hash::hash(DONE_STYLE.as_bytes()).to_byte_array());
+    format!("default-src 'none'; style-src 'sha256-{hash}'")
+}
 
 /// Wait on this device's loopback for the one return with this `state`, for as long as it is good. Anything else that
 /// connects is turned away, and a slow connection holds up no other.
@@ -1128,8 +1140,8 @@ async fn loopback_answer(mut sock: tokio::net::TcpStream, port: u16, state: Stri
     let ours = lines.any(|l| l.split_once(':').is_some_and(|(k, v)| k.eq_ignore_ascii_case("host") && v.trim() == format!("127.0.0.1:{port}")));
     let url = format!("http://127.0.0.1:{port}{path}");
     let good = method == "GET" && ours && read_return(&url).is_ok_and(|r| r.state == state);
-    let (status, body) = if good { ("200 OK", DONE_PAGE) } else { ("404 Not Found", "") };
-    let _ = sock.write_all(format!("HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\ncontent-security-policy: default-src 'none'; style-src 'unsafe-inline'\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await;
+    let (status, csp, body) = if good { ("200 OK", done_csp(), done_page()) } else { ("404 Not Found", "default-src 'none'".to_string(), String::new()) };
+    let _ = sock.write_all(format!("HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\ncontent-security-policy: {csp}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await;
     let _ = sock.shutdown().await;
     if good {
         let _ = tx.send(url).await;
@@ -1468,5 +1480,69 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn loopback_completion_page_hashes_its_style_without_unsafe_inline() {
+        use nostr::base64::engine::general_purpose::STANDARD;
+        use sha2::{Digest, Sha256};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn raw_get(port: u16, path: &str) -> (String, HashMap<String, String>, String) {
+            let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let req = format!("GET {path} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nconnection: close\r\n\r\n");
+            sock.write_all(req.as_bytes()).await.unwrap();
+            let mut raw = Vec::new();
+            sock.read_to_end(&mut raw).await.unwrap();
+            let text = String::from_utf8(raw).unwrap();
+            let (head, body) = text.split_once("\r\n\r\n").expect("HTTP header separator");
+            let mut lines = head.split("\r\n");
+            let status = lines.next().unwrap().to_string();
+            let headers = lines
+                .filter_map(|l| l.split_once(':'))
+                .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+                .collect();
+            (status, headers, body.to_string())
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let wait = tokio::spawn(loopback_return(listener, "right".into()));
+
+        let (status404, headers404, body404) = raw_get(port, "/oauth/callback?state=wrong&code=c").await;
+        assert_eq!(status404, "HTTP/1.1 404 Not Found");
+        let csp404 = headers404.get("content-security-policy").expect("404 CSP header");
+        assert_eq!(csp404, "default-src 'none'");
+        assert!(!csp404.contains("unsafe-inline"), "404 csp={csp404}");
+        assert_eq!(headers404.get("content-length").map(String::as_str), Some("0"));
+        assert!(body404.is_empty());
+
+        let path = "/oauth/callback?state=right&code=c&iss=https%3A%2F%2Fa.example";
+        let (status, headers, body) = raw_get(port, path).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(headers.get("content-length").map(String::as_str), Some(body.len().to_string().as_str()));
+
+        let csp = headers.get("content-security-policy").expect("200 CSP header");
+        assert!(!csp.contains("unsafe-inline"), "csp={csp}");
+        let header_hash = csp
+            .strip_prefix("default-src 'none'; style-src 'sha256-")
+            .and_then(|s| s.strip_suffix('\''))
+            .unwrap_or_else(|| panic!("unexpected csp={csp}"));
+
+        assert!(!body.contains("style="), "body must not carry inline style attributes: {body}");
+        assert!(!body.to_ascii_lowercase().contains("<script"), "body must not contain scripts: {body}");
+        assert_eq!(body.matches("<style>").count(), 1, "body={body}");
+        assert_eq!(body.matches("</style>").count(), 1, "body={body}");
+        let style_text = body
+            .split_once("<style>")
+            .and_then(|(_, rest)| rest.split_once("</style>"))
+            .map(|(style, _)| style)
+            .expect("single <style> block");
+        assert_eq!(style_text, DONE_STYLE);
+
+        let expected_hash = STANDARD.encode(Sha256::digest(style_text.as_bytes()));
+        assert_eq!(header_hash, expected_hash);
+        assert!(body.contains("Go back to Parachute"));
+        assert_eq!(wait.await.unwrap().as_deref(), Some(format!("http://127.0.0.1:{port}{path}").as_str()));
     }
 }
