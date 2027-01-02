@@ -47,9 +47,12 @@ it("doesn't start on a build with no hosted.json, a linked one, a pipe, or one t
   symlinkSync(join(dist, "other.json"), at);
   await expect(start()).rejects.toThrow(/it is a link/);
   rmSync(at);
-  execFileSync("mkfifo", [at]);
-  await expect(start()).rejects.toThrow(/isn't a regular file/);
-  rmSync(at);
+  if (process.platform !== "win32") {
+    execFileSync("mkfifo", [at]);
+    await expect(start()).rejects.toThrow(/isn't a regular file/);
+    rmSync(at);
+  }
+  rmSync(at, { force: true });
   writeFileSync(at, JSON.stringify({ csp: "" }));
   await expect(start()).rejects.toThrow(/declares no policy/);
 }, 60_000);

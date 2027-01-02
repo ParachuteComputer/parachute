@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,9 +45,13 @@ function hosted(sandbox: string | null): Plugin {
 function declared({ root, build }: PreviewServer["config"]) {
   const at = resolve(root, build.outDir, "hosted.json");
   try {
-    const fd = openSync(at, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    // The build folder itself is trusted (whoever can replace it can replace the build); the file in it must not be a link.
+    // O_NOFOLLOW isn't on Windows, so the opened file is also matched against an lstat of the name.
+    const fd = openSync(at, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
-      if (!fstatSync(fd).isFile()) throw new Error("it isn't a regular file");
+      const st = fstatSync(fd), before = lstatSync(at);
+      if (!st.isFile()) throw new Error("it isn't a regular file");
+      if (before.isSymbolicLink() || st.ino !== before.ino || st.dev !== before.dev) throw Object.assign(new Error("it is a link"), { code: "ELOOP" });
       return readManifest(readFileSync(fd, "utf8"));
     } finally { closeSync(fd); }
   } catch (e) { throw new Error(`No build to preview: ${at} can't be used (${(e as NodeJS.ErrnoException).code === "ELOOP" ? "it is a link" : (e as Error).message}). Run npm run build first.`, { cause: e }); }
