@@ -32,7 +32,7 @@ function inPage(vault: typeof VAULT, to: string) {
     const s = seen.get(f);
     if (!s) return;
     if (took === "ack") s.ack = true; else if (took === "refused") s.refused++;
-    else if (took.status === "ok") s.drew = true; else s.stopped ??= cut(took.message ?? "it didn't say why");
+    else if (took.status === "ok") s.drew = true; else s.stopped ??= cut(took.message ?? "");
   };
   const warn = console.warn;
   console.warn = (...a: unknown[]) => { logs.push(cut(a.map(String).join(" "))); warn(...a); };

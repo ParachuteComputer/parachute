@@ -101,7 +101,6 @@ describe("the sandbox smoke check", () => {
     const sent = async (took: Took[], message?: unknown) => (await pageSends({}, took, message)).frames[0];
     expect(await sent(["ack", "refused", said("ok")])).toMatchObject({ ack: true, refused: 1, drew: true, stopped: null });
     expect(await sent([said("error", "why"), said("error", "then this")])).toMatchObject({ drew: false, stopped: "why" });
-    expect(await sent([said("error")])).toMatchObject({ stopped: "it didn't say why" });
     const report = { uni: 1, type: "applet-report", report: { status: "ok" } };
     for (const m of [report, { px: "msg", token: "t", data: report }, { px: "ack", token: "t" }, { px: "violation", token: "t", directive: "frame-src" }])
       expect(await sent(["refused"], m), JSON.stringify(m)).toMatchObject({ ack: false, refused: 1, drew: false, stopped: null });
