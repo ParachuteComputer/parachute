@@ -52,7 +52,7 @@ function inPage(vault: typeof VAULT, to: string) {
 }
 
 // this run's own (scripts/sandbox-smoke.mjs)
-const { SMOKE_TOKEN: token = "", SMOKE_PORT: port = "1422" } = process.env;
+const token = process.env.SMOKE_TOKEN ?? "", port = Number(process.env.SMOKE_PORT || 1422);
 if (!/^[A-Za-z0-9]{16,128}$/.test(token)) throw new Error("Set SMOKE_TOKEN, the same for this build and for `node scripts/sandbox-smoke.mjs wait`: 16 or more letters and digits");
 
 const smoke: Plugin = {

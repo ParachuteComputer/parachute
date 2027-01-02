@@ -30,6 +30,7 @@ if (mode !== "wait" && process.platform !== "linux" && process.env.CI !== "true"
 const MINUTES = Number(process.env.SMOKE_MINUTES || 45);
 if (!(MINUTES > 0 && MINUTES <= 1440)) stopHere("SMOKE_MINUTES is a number of minutes, up to 1440");
 const PORT = Number(process.env.SMOKE_PORT || 1422); // the page is built knowing it, and the token (sandbox-smoke.vite.ts)
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) stopHere("SMOKE_PORT is a port, 1 to 65535");
 const TOKEN = mode === "wait" ? process.env.SMOKE_TOKEN ?? "" : randomBytes(16).toString("hex");
 if (!/^[A-Za-z0-9]{16,128}$/.test(TOKEN)) stopHere("wait needs the SMOKE_TOKEN the app was built with: 16 or more letters and digits");
 

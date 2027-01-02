@@ -39,9 +39,11 @@ It needs a display. On a machine without one, run it in a headless compositor (`
 `xvfb-run`. On Linux the app gets a throwaway home and no D-Bus, so the real app's data and keyring are untouched. macOS and
 Windows keep both by the program's name, so there it runs only in CI or with `SMOKE_TEST_ACCOUNT=yes`, on a test account.
 
-The page changes nothing in a browser tab on the same address, and clears nothing anywhere: where the app already has a vault
-of its own, the check says so and fails. `SMOKE_MINUTES` (45) is for the whole run, the build in it; whatever it started is
-stopped at the end.
+The page changes nothing in a browser tab on the same address. In the app it never clears storage: where there is already a
+vault of the person's own, it leaves everything as it is and the check fails, saying so. Where there is none, it removes the
+kept self-test result and keeps its own vault record (`hub.invalid`), which stays in an app whose data isn't thrown away (a
+phone, a Mac): reset that app's data afterwards. `SMOKE_MINUTES` (45) is for the whole run, the build in it. What it started is stopped at the end (on
+Windows, if `tauri dev` itself died first, check that no Vite is left on port 1420).
 
 **`tauri android dev` and `tauri ios dev`** don't pass the computer's environment to the app, so leave `PARACHUTE_SANDBOX_ORIGIN`
 unset there. An Android phone also needs `adb reverse tcp:1421 tcp:1421`. Neither has been run.
