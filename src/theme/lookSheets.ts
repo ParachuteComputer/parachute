@@ -5,6 +5,7 @@
 //
 // The link is made here, not by `import("./fonts/<look>.css")`: Vite marks an imported sheet as loaded before it
 // arrives and never asks again for one that failed, which would leave the Look without its faces until a reload.
+import { postToServiceWorker } from "../services/swRegister";
 import type { PaletteName } from "./derive";
 import broadsheet from "./fonts/broadsheet.css?url";
 import gallery from "./fonts/gallery.css?url";
@@ -22,5 +23,17 @@ export function linkLookSheet(look: PaletteName): void {
   link.href = href;
   link.dataset.lookSheet = look;
   link.addEventListener("error", () => link.remove());
+  // a sheet that loaded before the service worker took the page misses both of its caches: hand it over once loaded
+  link.addEventListener("load", () => warmSheet(href));
   document.head.appendChild(link);
+}
+
+function warmSheet(href: string): void {
+  try {
+    const u = new URL(href, location.href);
+    if (u.origin !== location.origin || !u.pathname.startsWith("/assets/")) return;
+    void navigator.serviceWorker?.ready
+      .then((reg) => postToServiceWorker(reg, { type: "WARM_ASSETS", urls: [`${u.pathname}${u.search}`] }))
+      .catch(() => {});
+  } catch { /* no worker here: nothing to warm */ }
 }
