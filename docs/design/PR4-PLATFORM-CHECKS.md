@@ -42,6 +42,9 @@ Windows keep both by the program's name, so there it runs only in CI or with `SM
 inner kit builds inherit `NODE_ENV=development`, and the kit then calls `jsxDEV`, which React's production build doesn't
 have. The check says so and judges the proxy alone. HTML applets run (`e2e/sandbox-probe.spec.ts`, "the dev server …").
 
+**`tauri android dev` and `tauri ios dev`** don't pass the computer's environment to the app, so leave `PARACHUTE_SANDBOX_ORIGIN`
+unset there. An Android phone also needs `adb reverse tcp:1421 tcp:1421`. Neither has been run.
+
 ## Android WebView
 
 Oldest Android is API 26; its WebView updates apart from it. Run it on the oldest WebView we can get (124) **and** a current one.
@@ -64,7 +67,8 @@ Then, by hand, with `chrome://inspect` on the app's page:
    and for "Local Network Access" or `ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS` in the console. Expect neither: a [Chromium
    thread](https://groups.google.com/a/chromium.org/g/blink-dev/c/cwu_RUmBpzY) and [Edge's docs](https://learn.microsoft.com/en-us/deployedge/ms-edge-local-network-access)
    say WebView isn't held to it today. That can change with a WebView update, so a pass is for that version only.
-   If it is blocked, the smoke's own report is blocked too: `wait` ends with "the page hasn't reported".
+   If it is blocked, the smoke's own report is blocked too: `wait` hears nothing
+   and ends with "the page hasn't reported" (after 45 minutes; `SMOKE_MINUTES=5` is enough once the app is installed).
 2. **Cleartext and mixed content.** No `ERR_CLEARTEXT_NOT_PERMITTED` (`network_security_config.xml` allows `127.0.0.1`) and no
    mixed-content line.
 3. **Touch.** In Parts, tap a button with a finger. It must act on the first tap. Then, in an applet that asks for something
