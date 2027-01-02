@@ -86,10 +86,10 @@ function missing(r) {
   // the main stage and the four navigations, each refused by the proxy's own page
   if (probes.filter((f) => through(f) && f.ack).length < 5) out.push("not every self-test stage ran through the proxy");
   if (probes.filter((f) => through(f) && f.refused).length < 4) out.push("the proxy didn't refuse four navigations");
-  if (!parts.some((f) => through(f) && f.ack && f.reports.some((x) => x.status === "ok"))) out.push("Parts hasn't drawn through the proxy");
+  if (!parts.some((f) => through(f) && f.ack && f.drew)) out.push("Parts hasn't drawn through the proxy");
   if (parts.some((f) => f.srcdoc)) out.push("Parts ran as srcdoc");
-  const stopped = parts.flatMap((f) => f.reports).filter((x) => x.status !== "ok");
-  if (stopped.length) out.push(`Parts stopped: ${stopped.map((x) => x.message).join(" / ")}`);
+  const stopped = parts.flatMap((f) => f.stopped ?? []);
+  if (stopped.length) out.push(`Parts stopped: ${stopped.join(" / ")}`);
   if (mode === "dev") {
     const told = process.env.PARACHUTE_SANDBOX_ORIGIN || readFileSync(new URL("../src-tauri/dev-sandbox-origin.txt", import.meta.url), "utf8").trim();
     if (r.frames.some((f) => through(f) && PROXY.exec(f.src)[1] !== told)) out.push(`the proxy isn't at ${told}`);
@@ -102,8 +102,8 @@ const all = (x, each) => Array.isArray(x) && x.every(each);
 /** Whether it is a report as sandbox-smoke.vite.ts sends it. (A page with half a character in it has no URL form.) */
 const isReport = (r) => is(r, { page: "string", agent: "string", at: "string", taken: "boolean" }) && r.page.isWellFormed()
   && (r.kept === null || is(r.kept, { mode: "string" })) && all(r.logs, (l) => typeof l === "string")
-  && all(r.frames, (f) => is(f, { title: "string", srcdoc: "boolean", ack: "boolean", refused: "number" }) && (f.src === null || typeof f.src === "string")
-    && all(f.reports, (x) => is(x, { status: "string", message: "string" })));
+  && all(r.frames, (f) => is(f, { title: "string", srcdoc: "boolean", ack: "boolean", refused: "number", drew: "boolean" })
+    && [f.src, f.stopped].every((x) => x === null || typeof x === "string"));
 const MAX_REPORT = 64 * 1024;
 function heard(body) {
   let r = null;

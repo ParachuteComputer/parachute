@@ -16,7 +16,7 @@ import type { Resolved } from "./needs";
 import { forgetStops, loadedAgain, probing, stopFrame, stopIfIts, stoppedAs, subscribeStops } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
-import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxyOnly, proxySrc, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme } from "./sandboxTransport";
+import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxyOnly, proxySrc, setProxyScheme, tellSmoke, toProxy, useSandboxOrigin, type ProxyScheme } from "./sandboxTransport";
 import { type FrameOff, proxyAllowedNow, proxyOnlyNow, subscribeProxyRun } from "./selftest/gate";
 
 export const schemeOf = (t: Record<string, string>): ProxyScheme | undefined => (t.scheme === "light" || t.scheme === "dark" ? t.scheme : undefined);
@@ -407,7 +407,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         const note = readMessage(e, activeToken);
         if (!note) return;
         // its page refusing something of its own is not the document taken; a navigation refused is
-        if (note.px === "ack") return;
+        if (note.px === "ack") { tellSmoke(frame.current, "ack"); return; }
         if (note.px === "load") {
           setAnswered(true);
           docLoaded(note.token);
@@ -416,6 +416,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         if (note.px === "violation") {
           if (note.directive.startsWith("frame-src")) {
             setAnswered(true);
+            tellSmoke(frame.current, "refused");
             violated(true, note.blockedURI);
           }
           return;
@@ -427,7 +428,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         data = e.data;
       }
       // the kit's report of the run (not a call: no id, no answer, and not counted as one)
-      if (data && typeof data === "object" && (data as { type?: unknown }).type === REPORT_MESSAGE) { const r = parseFrameReport(data); if (r) onReportRef.current?.(r); return; }
+      if (data && typeof data === "object" && (data as { type?: unknown }).type === REPORT_MESSAGE) { const r = parseFrameReport(data); if (r) { tellSmoke(frame.current, r); onReportRef.current?.(r); } return; }
       s.handle(data);
     };
     const onViolation = (e: SecurityPolicyViolationEvent) => {

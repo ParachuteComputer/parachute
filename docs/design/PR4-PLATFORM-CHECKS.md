@@ -1,6 +1,6 @@
 # The sandbox proxy on each platform: what to run
 
-PR 4, slice 3 (the plan is `PR4-UNSAFE-INLINE.md`, in PR #469 until that merges). Slice 4 removes the srcdoc fallback in the
+PR 4, slice 3 (the plan is [PR4-UNSAFE-INLINE.md](PR4-UNSAFE-INLINE.md)). Slice 4 removes the srcdoc fallback in the
 app, so each platform we ship must first be seen to run frames through the shell's own proxy (`SandboxServer`,
 `src-tauri/src/sandbox_server.rs`). A platform without a row marked **passed** still needs its run. The Android, macOS, iOS
 and Windows commands below were written from the repo's scripts and not run.
@@ -19,7 +19,8 @@ and Windows commands below were written from the repo's scripts and not run.
 
 `scripts/sandbox-smoke.mjs` starts the real shell on the app's own page with one script added
 (`scripts/sandbox-smoke.vite.ts`). It keeps a vault record at an address that can't resolve, lets the self-test run, opens
-Parts, and reports every frame to `127.0.0.1:1422`. No hub and no sign-in. Each run has a token of its own, which the page is
+Parts, and reports every frame to `127.0.0.1:1422`. What a frame did is what the app itself took from it, after its own checks
+(`tellSmoke` in `src/applet/sandboxTransport.ts`, in this build alone): the script reads no frame's messages. No hub and no sign-in. Each run has a token of its own, which the page is
 built with: a report without it changes nothing, and a malformed one or one over 64 KB fails the run.
 A smoke result proves the wiring, not a defence against local processes: it is a developer's tool on their own machine, where
 another process could read the token from the dev server's page.

@@ -105,6 +105,7 @@ afterEach(() => {
   localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -135,6 +136,36 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     await waitFor(() =>
       expect(seen.map((p) => p.msg)).toContainEqual({ px: "msg", data: expect.objectContaining({ uni: 1, id: "t1", result: { accent: "proxied" } }) }),
     );
+  });
+
+  it("tells the smoke check what it took from the frame, and nothing it refused", async () => {
+    vi.stubEnv("VITE_APPLET_SMOKE", "1");
+    const took: unknown[] = [];
+    vi.stubGlobal("__appletSmoke", (el: HTMLIFrameElement, t: unknown) => took.push([el, t]));
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { container } = await loadAppletFrame();
+    const frame = await waitFor(() => {
+      const f = container.querySelector("iframe.applet-frame") as HTMLIFrameElement | null;
+      if (!f?.getAttribute("src")) throw new Error("waiting for proxy src");
+      return f;
+    });
+    const { load } = await proxyHandshake(frame);
+    expect(took.splice(0)).toEqual([[frame, "ack"]]);
+    const win = frame.contentWindow!, drew = { uni: 1, type: "applet-report", report: { status: "ok" } };
+    await from(win, drew);
+    await from(win, { px: "msg", token: "stale.1", data: drew });
+    await from(win, { px: "msg", token: load.token, data: drew }, PROXY);
+    await from(win, { px: "msg", token: load.token, data: { ...drew, uni: 2 } });
+    await from(win, { px: "msg", token: load.token, data: { ...drew, report: { status: ["ok"] } } });
+    await from(win, { px: "ack", token: "stale.1" });
+    await from(win, { px: "violation", token: "stale.1", directive: "frame-src", blockedURI: OUT });
+    await from(win, { px: "violation", token: load.token, directive: "connect-src", blockedURI: OUT });
+    expect(took).toEqual([]);
+    await from(win, { px: "msg", token: load.token, data: drew });
+    await from(win, { px: "violation", token: load.token, directive: "frame-src", blockedURI: OUT });
+    expect(took).toEqual([[frame, expect.objectContaining({ status: "ok" })], [frame, "refused"]]);
   });
 
   it("also uses the proxy when both srcdoc and proxy passed as approved-code", async () => {

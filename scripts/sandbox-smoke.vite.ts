@@ -1,9 +1,10 @@
 // The app's own Vite config with one script first in its page, for scripts/sandbox-smoke.mjs alone: it keeps a vault
 // record so the self-test runs (at an address that can't resolve, no sign-in), opens Parts once the self-test is over,
-// and sends what the webview did with each frame to the harness on this device. In the app's own window only (a browser tab
+// and sends what the app took from each frame to the harness on this device. In the app's own window only (a browser tab
 // on the same address is the person's own), and where the app keeps a vault already, it changes nothing and says so.
 import { mergeConfig, type Plugin, type UserConfig } from "vite";
 import app from "../vite.config";
+import type { Took } from "../src/applet/sandboxTransport";
 
 const VAULT = { key: "https://hub.invalid home", issuer: "https://hub.invalid", vault: "home", url: "https://hub.invalid/vault/home", tokenEndpoint: "https://hub.invalid/oauth/token",
   clientId: "c", accessToken: "t", refreshToken: "r", scope: "vault:home:read vault:home:write", addedAt: "2026-12-31T00:00:00.000Z" };
@@ -17,40 +18,31 @@ function inPage(vault: typeof VAULT, to: string) {
   // (one from an earlier run of this check is its own; the app may have added to it)
   try { taken = (JSON.parse(there ?? "[]") as { issuer?: unknown }[]).some((v) => v.issuer !== vault.issuer); } catch { taken = true; }
   if (!taken && !sessionStorage.getItem("smoke")) { sessionStorage.setItem("smoke", "1"); localStorage.removeItem(KEPT); localStorage.setItem(VAULTS, JSON.stringify([vault])); }
-  type Seen = { title: string; src: string | null; srcdoc: boolean; ack: boolean; refused: number; reports: { status: string; message: string }[] };
+  type Seen = { title: string; src: string | null; srcdoc: boolean; ack: boolean; refused: number; drew: boolean; stopped: string | null };
   const seen = new Map<HTMLIFrameElement, Seen>(), logs: string[] = [];
   const look = () => document.querySelectorAll("iframe").forEach((f) => {
-    const s = seen.get(f) ?? { title: f.title, src: null, srcdoc: false, ack: false, refused: 0, reports: [] };
+    const s = seen.get(f) ?? { title: f.title, src: null, srcdoc: false, ack: false, refused: 0, drew: false, stopped: null };
     s.src = f.getAttribute("src") ?? s.src; s.srcdoc ||= f.hasAttribute("srcdoc");
     seen.set(f, s);
   });
   new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "srcdoc"] });
-  addEventListener("message", (e) => {
+  // what the app took from a frame, after its own checks (src/applet/sandboxTransport.ts `tellSmoke`): nothing here reads a frame's messages
+  (window as unknown as { __appletSmoke: (f: HTMLIFrameElement, took: Took) => void }).__appletSmoke = (f, took) => {
     look();
-    // (a frame that is gone has no window, nor has a message from one)
-    const s = e.source ? [...seen].find(([f]) => f.contentWindow === e.source)?.[1] : undefined, d = e.data as { px?: string; data?: { type?: unknown } } | null, px = d?.px;
+    const s = seen.get(f);
     if (!s) return;
-    if (px === "ack") s.ack = true; else if (px === "violation") s.refused++;
-    // what an applet's frame says of its run: it drew, or it stopped and why (applet/report.ts)
-    const own = px === "msg" ? d?.data : d;
-    if (own && typeof own === "object" && (own as { type?: unknown }).type === "applet-report") {
-      const said = (own as { uni?: unknown }).uni === 1 ? (own as { report?: { status?: unknown; message?: unknown } }).report : null;
-      // (one the app would refuse says nothing: a malformed "ok" isn't a drawn applet)
-      if (said?.status === "ok" || said?.status === "error") s.reports.push({ status: said.status, message: typeof said.message === "string" ? cut(said.message) : said.status === "ok" ? "" : "it didn't say why" });
-      else logs.push("an applet's report of another shape");
-    }
-  });
+    if (took === "ack") s.ack = true; else if (took === "refused") s.refused++;
+    else if (took.status === "ok") s.drew = true; else s.stopped ??= cut(took.message ?? "it didn't say why");
+  };
   const warn = console.warn;
   console.warn = (...a: unknown[]) => { logs.push(cut(a.map(String).join(" "))); warn(...a); };
   addEventListener("securitypolicyviolation", (e) => logs.push(cut(`refused ${e.effectiveDirective} ${e.blockedURI}`)));
-  /** The self-test's kept result, its mode read as the app reads it (selftest/gate.ts): an older one has none. */
+  /** The mode of the self-test's kept result, and nothing else of it. */
   const result = (raw: string | null): { mode: string } | null => {
     if (raw === null) return null;
-    try {
-      const { mode = "sealed", ...rest } = JSON.parse(raw) as Record<string, unknown>;
-      if (["platform", "passedAt", "appVersion", "userAgent"].every((k) => rest[k] && typeof rest[k] === "string") && (mode === "sealed" || mode === "approved-code")) return { ...rest, mode };
-    } catch { /* not one the app can read either */ }
-    return { mode: "unreadable" };
+    let mode: unknown;
+    try { mode = (JSON.parse(raw) as { mode?: unknown } | null)?.mode; } catch { /* not one the app can read either */ }
+    return { mode: mode === "sealed" || mode === "approved-code" ? mode : "unreadable" };
   };
   let quiet = 0, opened = false;
   setInterval(() => {
@@ -71,4 +63,4 @@ export const smoke = {
   name: "sandbox-smoke",
   transformIndexHtml: { order: "pre", handler: () => [{ tag: "script", injectTo: "head-prepend", children: `(${inPage.toString()})(${JSON.stringify(VAULT)}, ${JSON.stringify(`http://127.0.0.1:${port}/report?token=${token}`)})` }] },
 } satisfies Plugin;
-export default (env: unknown) => mergeConfig((typeof app === "function" ? (app as (e: unknown) => UserConfig)(env) : app) as UserConfig, { plugins: [smoke] });
+export default (env: unknown) => mergeConfig((typeof app === "function" ? (app as (e: unknown) => UserConfig)(env) : app) as UserConfig, { plugins: [smoke], define: { "import.meta.env.VITE_APPLET_SMOKE": JSON.stringify("1") } });

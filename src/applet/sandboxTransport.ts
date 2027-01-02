@@ -12,6 +12,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { inShell } from "../vault/oauth";
 import { parseSandboxOrigin } from "./sandboxOrigin";
+import type { FrameReport } from "./report";
 
 /** What sandbox.js takes as the shell's origin (its ORIGIN_RE): it posts to that origin alone. */
 const SHELL_ORIGIN = /^(?:https?:\/\/[^/\s?#@]+|tauri:\/\/localhost)$/;
@@ -30,6 +31,15 @@ export type ProxyScheme = "light" | "dark";
 // playwright.sandbox.config.ts): the proxy's origin a browser test serves sandbox/ on, as the shell would give it.
 const TEST_HOOKS = import.meta.env.VITE_APPLET_TESTHOOKS === "1";
 const hooked = (): unknown => (TEST_HOOKS ? (window as unknown as { __appletTest?: { sandboxOrigin?: unknown } }).__appletTest?.sandboxOrigin : undefined);
+
+/** What the app took from a frame's document: the proxy has it, a navigation of it was refused, or its report of its run
+ *  (report.ts), each after the app's own checks (frame.tsx `useSealedFrame`). */
+export type Took = "ack" | "refused" | FrameReport;
+// Smoke seam, compiled in only by scripts/sandbox-smoke.vite.ts: the smoke check hears what the app took, and judges by that.
+const SMOKE = import.meta.env.VITE_APPLET_SMOKE === "1";
+export const tellSmoke = (frame: HTMLIFrameElement | null, took: Took) => {
+  if (SMOKE && frame) (window as unknown as { __appletSmoke?: (frame: HTMLIFrameElement, took: Took) => void }).__appletSmoke?.(frame, took);
+};
 
 /** The page's own origin as the proxy must name it, or null when it can't be named (an opaque page): no proxy then. */
 export function shellOrigin(): string | null {
