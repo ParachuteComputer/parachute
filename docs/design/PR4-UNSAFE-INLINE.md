@@ -158,7 +158,7 @@ Checked against `9045e9ab`:
 - **The dev server's header is also the bench's** (`vite.bench.config.ts`), whose page makes srcdoc frames: a second reason not to change it.
 - **A preview goes by the build it serves** and never reads the variable: as it starts it reads the build's `hosted.json` once (a regular file, checked by `readManifest` in `hostedPolicy.ts`) and takes both the policy and the proxy's origin from it (a build with srcdoc frames under a policy without `'unsafe-inline'` draws none). A rebuild under a running preview needs the preview started again. `connect-src` gains this machine, for a local hub. `playwright.sandbox.config.ts` gives each preview something else than its build, one of them no origin at all. `e2e/hostile.spec.ts` enforces `hosted.json` through `e2e/cloudDoor.ts` too, on `dist-proxy`.
 - **The policy's form is checked, not repaired** (`policyOf`): a directive's name is `a-z` and `-`, given once; its value is printable ASCII with no `;` or `,`. Anything else stops the build and the dev server.
-- **`script-src` must keep `'self'` in every build**, not only be non-empty in one told of an origin: with none, `default-src` would decide instead. `script-src-elem` and `script-src-attr` would decide instead of it too, so a policy that has one stops the build; the app's has neither.
+- **`script-src` must keep `'self'` in every build**, not only be non-empty in one told of an origin: with none, `default-src` would decide instead. `script-src-elem` and `script-src-attr` would decide instead of it too, so a policy that has one stops the build; the app's has neither. A build not told of an origin must have `'unsafe-inline'` (its srcdoc frames need it), and one told of it must name it in `frame-src`.
 - **Confirmed by running:** no srcdoc on a build told of an origin (`watchSrcdoc`); an applet and the app's own frame run through the proxy with no `script-src` refusal in the page (an embed was not opened there); an injected `<script>` is refused as `script-src-elem` and an `onerror` attribute as `script-src-attr` (`e2e/inlineScript.ts`), while both run on a build not told of one. Chromium only.
 - The e2e runs need `PARACHUTE_CORE` for `hostile.spec.ts` (a real hub).
 
@@ -211,7 +211,7 @@ Verification for Slice 1:
 
 - Prerequisite: Slices 1, 3, 4, and 5 complete.
 - `src-tauri/tauri.conf.json:31,35-37`: change `"script-src": "'self' 'unsafe-inline'"` to `"script-src": "'self'"` and remove `"dangerousDisableAssetCspModification": ["script-src"]`.
-- `src/shell/hostedPolicy.ts`: remove `hostedCsp`'s stripping of `script-src` (now always `'self'`). `server.headers` in `vite.config.ts` must then add `'unsafe-inline'` itself, for Vite's page and the bench's (§2).
+- `src/shell/hostedPolicy.ts`: remove `hostedCsp`'s stripping of `script-src` (now always `'self'`) and `forPage`'s demand for `'unsafe-inline'` in a build not told of an origin. `server.headers` in `vite.config.ts` must then add `'unsafe-inline'` itself, for Vite's page and the bench's (§2).
 - Update `src-tauri/src/lib.rs:649,667` (`the_page_may_frame_the_proxy_and_nothing_else_changes` asserts no `'unsafe-inline'`), `src/shell/hostedPolicy.test.ts:18-22`, `src/shell/pageSeal.test.ts:2`, `docs/HOSTING.md:26,49,101`, and `AUDIT-app-trust.md:13-15`.
 - Add negative XSS test asserting injected `<script>` on Tauri shell origin is blocked.
 - Decide whether to drop `srcdoc` support code from `AppletFrame`/`EmbedIframe`/`FrameHost`/`BarHost`/`run.tsx` (keeping `src/applet/srcdoc.ts` for `sandbox.js`, `packages/applet-host`, and `bench/`).

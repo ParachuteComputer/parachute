@@ -32,13 +32,15 @@ const sources = (value = "") => value.split(" ").filter(Boolean);
 /** A keyword counts in any case, as a browser reads it. */
 const has = (value: string | undefined, keyword: string) => sources(value).some((s) => s.toLowerCase() === keyword);
 
-/** `policy` if a built page can go by it, or an error: its own script runs, and with a sandbox origin no inline one does. Only
- *  `script-src` says so: -elem or -attr would decide instead of it. */
+/** `policy` if a built page can go by it, or an error: its own script runs, and its frames do, either as srcdoc (which needs
+ *  inline script in the page too) or on the sandbox origin (and then the page runs none). Only `script-src` says so: -elem or -attr would decide instead of it. */
 function forPage(policy: Policy, sandbox: string | null): Policy {
   const instead = ["script-src-elem", "script-src-attr"].find((k) => k in policy);
   if (instead) throw new Error(`the policy has ${instead}, which would decide instead of script-src`);
   if (!has(policy["script-src"], "'self'")) throw new Error("the policy has no script-src 'self', which the page's own script needs");
-  if (sandbox && has(policy["script-src"], "'unsafe-inline'")) throw new Error("the policy of a build with a sandbox origin has script-src 'unsafe-inline'");
+  if (!sandbox && !has(policy["script-src"], "'unsafe-inline'")) throw new Error("the policy has no script-src 'unsafe-inline', which srcdoc frames need");
+  if (sandbox && has(policy["script-src"], "'unsafe-inline'")) throw new Error(`the policy has script-src 'unsafe-inline', though frames run on ${sandbox}`);
+  if (sandbox && !has(policy["frame-src"], sandbox)) throw new Error(`the policy has no frame-src ${sandbox}, where frames run`);
   return policy;
 }
 

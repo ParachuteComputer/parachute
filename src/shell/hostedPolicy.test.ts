@@ -27,6 +27,9 @@ describe("the policy a web host sends with the app's page", () => {
     expect(of("form-action")).toBe("'self'");
     expect(of("object-src")).toBe("'none'");
   });
+  it("and keeps the app's own where it has one", () => {
+    expect(hostedCsp({ ...app, "frame-ancestors": "'self'" }).match(/frame-ancestors [^;]*/g)).toEqual(["frame-ancestors 'self'"]);
+  });
   it("names the app's own screens, and never /vault (a host that keeps vaults there takes it)", () => {
     const m = hostedManifest(app);
     expect(m.contract).toBe(1);
@@ -67,8 +70,10 @@ describe("the policy a web host sends with the app's page", () => {
   it("reads back what a build declares, and refuses what its page can't go by", () => {
     for (const sandbox of [null, told]) expect(readManifest(JSON.stringify(hostedManifest(app, sandbox)))).toEqual({ csp: hostedCsp(app, sandbox), sandbox });
     // the directives apart however they were joined, so what a preview adds finds its own
-    expect(readManifest(JSON.stringify({ csp: "script-src 'self';connect-src 'self' ;" })).csp).toBe("script-src 'self'; connect-src 'self'");
-    for (const m of [null, {}, { csp: null }, { csp: "" }, { csp: " ; " }, { csp: ["script-src 'self'"] }, { csp: "default-src 'self'" }, { csp: "script-src *; script-src 'self'" }, { csp: "script-src 'self', script-src *" }, { csp: "script-src 'self'; script-src-elem *" },
+    expect(readManifest(JSON.stringify({ csp: "script-src 'self' 'unsafe-inline';connect-src 'self' ;" })).csp).toBe("script-src 'self' 'unsafe-inline'; connect-src 'self'");
+    for (const m of [null, {}, { csp: null }, { csp: "" }, { csp: " ; " }, { csp: ["script-src 'self'"] }, { csp: "default-src 'self'" }, { csp: "script-src *; script-src 'self' 'unsafe-inline'" }, { csp: "script-src 'self' 'unsafe-inline', script-src *" }, { csp: "script-src 'self' 'unsafe-inline'; script-src-elem *" },
+      // a policy and an origin that aren't one build's: its frames wouldn't run
+      { csp: hostedCsp(app, told) }, { csp: hostedCsp(app, told), sandbox: "https://other.example" },
       { csp, sandbox: told }, { csp: hostedCsp(app, told), sandbox: `${told}/x` }, { csp: hostedCsp(app, told), sandbox: "" }, { csp: hostedCsp(app, told), sandbox: 1 }])
       expect(() => readManifest(JSON.stringify(m)), JSON.stringify(m)).toThrow();
     expect(() => readManifest("{")).toThrow();

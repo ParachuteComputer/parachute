@@ -12,7 +12,12 @@ const app = { "default-src": "'self'", "connect-src": "'self'", "script-src": "'
 let dist = "", at = "";
 const declare = (sandbox: string | null) => { const m = hostedManifest(app, sandbox); writeFileSync(at, JSON.stringify(m)); return previewCsp(m.csp); };
 const start = () => preview({ configFile: "vite.config.ts", logLevel: "silent", build: { outDir: dist }, preview: { port: 0, host: "127.0.0.1", strictPort: false } });
-const freePort = () => new Promise<number>((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => ok(port)); }); });
+/** A free port below the ones the system hands out, so nothing takes it before the proxy does. */
+const freePort = async (): Promise<number> => {
+  const port = 20_000 + Math.floor(Math.random() * 10_000);
+  const free = await new Promise<boolean>((ok) => { const s = createServer().once("error", () => ok(false)).listen(port, "127.0.0.1", () => s.close(() => ok(true))); });
+  return free ? port : freePort();
+};
 
 beforeEach(() => {
   dist = mkdtempSync(join(tmpdir(), "preview-")); at = join(dist, "hosted.json");
