@@ -1,7 +1,7 @@
 // @vitest-environment node
 // `vite preview` itself (vite.config.ts), on a build's folder made here: it goes by that build's hosted.json, read once as it starts.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { preview } from "vite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hostedManifest, previewCsp } from "./hostedPolicy";
 
-const app = { "default-src": "'self'", "connect-src": "'self'", "script-src": "'self' 'unsafe-inline'", "frame-src": "about:" };
+const app = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).app.security.csp as Record<string, string>;
 let dist = "", at = "";
 const declare = (sandbox: string | null) => { const m = hostedManifest(app, sandbox); writeFileSync(at, JSON.stringify(m)); return previewCsp(m.csp); };
 const start = () => preview({ configFile: "vite.config.ts", logLevel: "silent", build: { outDir: dist }, preview: { port: 0, host: "127.0.0.1", strictPort: false } });
