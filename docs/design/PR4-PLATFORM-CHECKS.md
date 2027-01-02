@@ -21,6 +21,8 @@ and Windows commands below were written from the repo's scripts and not run.
 (`scripts/sandbox-smoke.vite.ts`). It keeps a vault record at an address that can't resolve, lets the self-test run, opens
 Parts, and reports every frame to `127.0.0.1:1422`. No hub and no sign-in. Each run has a token of its own, which the page is
 built with: a report without it changes nothing, and a malformed one or one over 64 KB fails the run.
+A smoke result proves the wiring, not a defence against local processes: it is a developer's tool on their own machine, where
+another process could read the token from the dev server's page.
 
 ```sh
 node scripts/sandbox-smoke.mjs built   # a debug build on the release protocol: this is the one that counts for slice 4

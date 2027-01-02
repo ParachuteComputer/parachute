@@ -1,9 +1,11 @@
 // @vitest-environment node
 // The smoke check's report channel (scripts/sandbox-smoke.mjs `wait`, run as it is): only its own page's reports count, and
-// a bad one fails the run.
+// a bad one fails the run. And what its page sends (scripts/sandbox-smoke.vite.ts), whatever the app's storage or a frame holds.
 import { spawn } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+// @ts-expect-error jsdom ships no types; vitest's own environment uses it the same way
+import { JSDOM } from "jsdom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const TOKEN = "test".repeat(5), PAGE = "tauri://localhost", SRC = `http://127.0.0.1:4555/sandbox.html?shell=${encodeURIComponent(PAGE)}`;
 const frame = (title: string, more = {}) => ({ title, src: SRC, srcdoc: false, ack: true, refused: 0, reports: [] as unknown[], ...more });
@@ -12,7 +14,7 @@ const report = (parts: unknown[]) => ({ page: PAGE, agent: "a", at: "/parts", ta
 const DREW = report([{ status: "ok", message: "" }]);
 
 let kill = () => {};
-afterEach(() => kill());
+afterEach(() => { kill(); vi.unstubAllEnvs(); vi.resetModules(); });
 async function waiting(minutes = "1") {
   const free = createServer();
   const port = await new Promise<number>((ok) => free.listen(0, "127.0.0.1", () => ok((free.address() as AddressInfo).port)));
@@ -25,6 +27,26 @@ async function waiting(minutes = "1") {
   const send = (body: string, path = `/report?token=${TOKEN}`, method = "POST") => fetch(`http://127.0.0.1:${port}${path}`, { method, ...(method === "POST" ? { body } : {}) }).then((r) => r.status, () => 0);
   await expect.poll(() => send("", "/", "GET"), { timeout: 10_000 }).toBe(404);
   return { send, ended };
+}
+
+const KEPT = "parachute.applets.selftest.v1";
+/** The script the smoke build puts in the app's page. */
+async function pageScript(port = "1422"): Promise<string> {
+  vi.stubEnv("SMOKE_TOKEN", TOKEN); vi.stubEnv("SMOKE_PORT", port);
+  const { smoke } = await import("../../scripts/sandbox-smoke.vite");
+  return smoke.transformIndexHtml.handler()[0].children;
+}
+/** What that script sends each second from an app's window with `stored` in it, once a frame there has said `frameReport`. */
+async function pageSends(stored: Record<string, string>, frameReport?: unknown): Promise<ReturnType<typeof report>> {
+  const { window } = new JSDOM("<iframe></iframe>", { url: "http://localhost:1420/", runScripts: "outside-only" });
+  for (const [k, v] of Object.entries(stored)) window.localStorage.setItem(k, v);
+  let second = () => {}, sent = "";
+  Object.assign(window, { __TAURI_INTERNALS__: {}, setInterval: (f: () => void) => { second = f; }, fetch: async (_to: string, { body }: { body: string }) => { sent = body; } });
+  window.eval(await pageScript());
+  const source = window.document.querySelector("iframe").contentWindow;
+  if (frameReport !== undefined) window.dispatchEvent(new window.MessageEvent("message", { source, data: { type: "applet-report", report: frameReport } }));
+  second();
+  return JSON.parse(sent);
 }
 
 describe("the sandbox smoke check", () => {
@@ -42,6 +64,7 @@ describe("the sandbox smoke check", () => {
     ["an empty object", "{}", "isn't a report"],
     ["no JSON", "{", "isn't a report"],
     ["a frame's report of another shape", JSON.stringify(report([null])), "isn't a report"],
+    ["a page with half a character in it", JSON.stringify({ ...DREW, page: "\ud800" }), "isn't a report"],
     ["more than 64 KB", JSON.stringify({ ...DREW, logs: ["x".repeat(65 * 1024)] }), "over 64 KB"],
     ["an app with a vault of its own", JSON.stringify({ ...DREW, taken: true }), "a vault of its own"],
   ])("fails, and doesn't crash, on %s", async (_what, body, why) => {
@@ -52,6 +75,28 @@ describe("the sandbox smoke check", () => {
     expect(said).toContain(why);
     expect(code).toBe(1);
   }, 20_000);
+  it("says an app has a vault of its own, whatever its kept self-test result holds", async () => {
+    const vaults = { "parachute.vaults.v1": JSON.stringify([{ issuer: "https://someone.example" }]) };
+    for (const [kept, mode] of [["{", "unreadable"], ["", "unreadable"], ["null", "unreadable"], ['{"mode":7}', "unreadable"], ['{"platform":"linux"}', "sealed"]])
+      expect((await pageSends({ ...vaults, [KEPT]: kept })), kept).toMatchObject({ taken: true, kept: { mode } });
+    const { send, ended } = await waiting();
+    await send(JSON.stringify(await pageSends({ ...vaults, [KEPT]: "{" })));
+    const { code, said } = await ended;
+    expect(said).toContain("FAIL (wait): this app already has a vault of its own");
+    expect(code).toBe(1);
+  }, 20_000);
+  it("passes on a frame's report only as the app reads one: a malformed ok isn't a drawn applet", async () => {
+    const said = async (r: unknown) => (await pageSends({}, r)).frames[0].reports;
+    expect(await said({ status: "ok" })).toEqual([{ status: "ok", message: "" }]);
+    expect(await said({ status: "error", message: "why" })).toEqual([{ status: "error", message: "why" }]);
+    for (const r of [{ status: ["ok"] }, { status: "fine" }, {}, null]) expect(await said(r), JSON.stringify(r)).toEqual([]);
+  });
+  it("isn't built for a port that isn't one", async () => {
+    for (const port of ["abc", "0", "99999", "1422.5"]) {
+      vi.resetModules();
+      await expect(pageScript(port), port).rejects.toThrow("SMOKE_PORT is a port");
+    }
+  });
   it("fails when Parts stopped, whatever it says, once its time is up", async () => {
     const { send, ended } = await waiting("0.1");
     await send(JSON.stringify(report([{ status: "error", message: "it imports react/jsx-runtime, and an applet can import only react" }])));

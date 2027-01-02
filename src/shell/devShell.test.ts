@@ -2,7 +2,7 @@
 // `tauri dev` (docs/design/PR4-UNSAFE-INLINE.md slice 3): the dev server Tauri starts is told of the sandbox proxy's origin
 // the shell names (src-tauri/src/lib.rs `dev_sandbox_origin`, tested there), its page may frame it, and nothing of that is in
 // what a release is built from.
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,8 +22,9 @@ function toldByTauri(told?: string): string {
     const env = { ...process.env };
     delete env.PARACHUTE_SANDBOX_ORIGIN;
     if (told !== undefined) env.PARACHUTE_SANDBOX_ORIGIN = told;
-    // through a shell, as Tauri runs it: on Windows npm is a .cmd, which nothing else starts
-    return /^TOLD=(.*)$/m.exec(execSync(`${conf.build.beforeDevCommand} -- --config "${config}"`, { env, encoding: "utf8", stdio: "pipe" }))![1];
+    // with no shell between, so the folder's name is only ever a name
+    const [npm, ...args] = (conf.build.beforeDevCommand as string).split(" ");
+    return /^TOLD=(.*)$/m.exec(execFileSync(npm, [...args, "--", "--config", config], { env, encoding: "utf8", stdio: "pipe" }))![1];
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 /** The policy the dev server sends with its page when told of `origin`, by directive. */
@@ -34,8 +35,11 @@ async function devPolicy(origin: string) {
 }
 afterEach(() => { vi.unstubAllEnvs(); });
 
+// on Windows npm is a .cmd, which only a shell starts
+const itRunsNpm = it.skipIf(process.platform === "win32");
+
 describe("tauri dev", () => {
-  it("starts Vite told of the origin the shell names when nobody says, and its page may frame that one alone", async () => {
+  itRunsNpm("starts Vite told of the origin the shell names when nobody says, and its page may frame that one alone", async () => {
     expect(toldByTauri()).toBe(DEFAULT);
     expect(toldByTauri("")).toBe(DEFAULT);
     const policy = await devPolicy(DEFAULT);
@@ -43,11 +47,11 @@ describe("tauri dev", () => {
     // Vite's page has an inline script (@vitejs/plugin-react): the dev server keeps this whatever a built page's says
     expect(policy["script-src"]).toContain("'unsafe-inline'");
   }, 30_000);
-  it("takes the origin it is given instead", async () => {
+  itRunsNpm("takes the origin it is given instead", async () => {
     expect(toldByTauri("http://127.0.0.1:4174")).toBe("http://127.0.0.1:4174");
     expect((await devPolicy("http://127.0.0.1:4174"))["frame-src"]).toEqual(["about:", "http://127.0.0.1:4174"]);
   }, 30_000);
-  it("doesn't start on a remote origin: the shell's frames may be srcdoc, which could go there", () => {
+  itRunsNpm("doesn't start on a remote origin: the shell's frames may be srcdoc, which could go there", () => {
     expect(() => toldByTauri("https://frames.example")).toThrow(/tauri dev needs PARACHUTE_SANDBOX_ORIGIN at http:\/\/127/);
   });
   it("serves a frame's code with production JSX, as its React is: a screen written as TSX draws on the dev server too", async () => {

@@ -99,8 +99,8 @@ function missing(r) {
 
 const is = (x, kinds) => !!x && typeof x === "object" && Object.entries(kinds).every(([k, kind]) => typeof x[k] === kind);
 const all = (x, each) => Array.isArray(x) && x.every(each);
-/** Whether it is a report as sandbox-smoke.vite.ts sends it. */
-const isReport = (r) => is(r, { page: "string", agent: "string", at: "string", taken: "boolean" })
+/** Whether it is a report as sandbox-smoke.vite.ts sends it. (A page with half a character in it has no URL form.) */
+const isReport = (r) => is(r, { page: "string", agent: "string", at: "string", taken: "boolean" }) && r.page.isWellFormed()
   && (r.kept === null || is(r.kept, { mode: "string" })) && all(r.logs, (l) => typeof l === "string")
   && all(r.frames, (f) => is(f, { title: "string", srcdoc: "boolean", ack: "boolean", refused: "number" }) && (f.src === null || typeof f.src === "string")
     && all(f.reports, (x) => is(x, { status: "string", message: "string" })));

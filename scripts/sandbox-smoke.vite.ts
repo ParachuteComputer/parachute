@@ -18,7 +18,7 @@ function inPage(vault: typeof VAULT, to: string) {
   try { taken = (JSON.parse(there ?? "[]") as { issuer?: unknown }[]).some((v) => v.issuer !== vault.issuer); } catch { taken = true; }
   if (!taken && !sessionStorage.getItem("smoke")) { sessionStorage.setItem("smoke", "1"); localStorage.removeItem(KEPT); localStorage.setItem(VAULTS, JSON.stringify([vault])); }
   type Seen = { title: string; src: string | null; srcdoc: boolean; ack: boolean; refused: number; reports: { status: string; message: string }[] };
-  const seen = new Map<HTMLIFrameElement, Seen>();
+  const seen = new Map<HTMLIFrameElement, Seen>(), logs: string[] = [];
   const look = () => document.querySelectorAll("iframe").forEach((f) => {
     const s = seen.get(f) ?? { title: f.title, src: null, srcdoc: false, ack: false, refused: 0, reports: [] };
     s.src = f.getAttribute("src") ?? s.src; s.srcdoc ||= f.hasAttribute("srcdoc");
@@ -35,28 +35,40 @@ function inPage(vault: typeof VAULT, to: string) {
     const own = px === "msg" ? d?.data : d;
     if (own && typeof own === "object" && (own as { type?: unknown }).type === "applet-report") {
       const said = (own as { report?: { status?: unknown; message?: unknown } }).report;
-      s.reports.push({ status: cut(said?.status), message: cut(said?.message ?? "") });
+      // (one the app would refuse says nothing: a malformed "ok" isn't a drawn applet)
+      if (said?.status === "ok" || said?.status === "error") s.reports.push({ status: said.status, message: typeof said.message === "string" ? cut(said.message) : "" });
+      else logs.push("an applet's report of another shape");
     }
   });
-  const logs: string[] = [], warn = console.warn;
+  const warn = console.warn;
   console.warn = (...a: unknown[]) => { logs.push(cut(a.map(String).join(" "))); warn(...a); };
   addEventListener("securitypolicyviolation", (e) => logs.push(cut(`refused ${e.effectiveDirective} ${e.blockedURI}`)));
+  /** The self-test's kept result, its mode read as the app reads it (selftest/gate.ts): an older one has none. */
+  const result = (raw: string | null): { mode: string } | null => {
+    if (raw === null) return null;
+    try {
+      const { mode = "sealed", ...rest } = JSON.parse(raw) as { mode?: unknown };
+      if (mode === "sealed" || mode === "approved-code") return { ...rest, mode };
+    } catch { /* not one the app can read either */ }
+    return { mode: "unreadable" };
+  };
   let quiet = 0, opened = false;
   setInterval(() => {
     const kept = localStorage.getItem(KEPT);
     // over: a result is kept, and no stage has been on the page for three seconds
     quiet = kept && !document.querySelector(`iframe[title="${PROBE}"]`) ? quiet + 1 : 0;
     if (quiet >= 3 && !opened && !taken) { opened = true; history.pushState({}, "", "/parts"); dispatchEvent(new PopStateEvent("popstate")); }
-    void fetch(to, { method: "POST", mode: "no-cors", body: JSON.stringify({ page: location.origin, agent: navigator.userAgent, at: location.pathname, taken, kept: kept && JSON.parse(kept), frames: [...seen.values()], logs: logs.slice(-40) }) }).catch(() => {});
+    void fetch(to, { method: "POST", mode: "no-cors", body: JSON.stringify({ page: location.origin, agent: navigator.userAgent, at: location.pathname, taken, kept: result(kept), frames: [...seen.values()], logs: logs.slice(-40) }) }).catch(() => {});
   }, 1000);
 }
 
 // this run's own (scripts/sandbox-smoke.mjs)
 const token = process.env.SMOKE_TOKEN ?? "", port = Number(process.env.SMOKE_PORT || 1422);
 if (!/^[A-Za-z0-9]{16,128}$/.test(token)) throw new Error("Set SMOKE_TOKEN, the same for this build and for `node scripts/sandbox-smoke.mjs wait`: 16 or more letters and digits");
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("SMOKE_PORT is a port, 1 to 65535");
 
-const smoke: Plugin = {
+export const smoke = {
   name: "sandbox-smoke",
   transformIndexHtml: { order: "pre", handler: () => [{ tag: "script", injectTo: "head-prepend", children: `(${inPage.toString()})(${JSON.stringify(VAULT)}, ${JSON.stringify(`http://127.0.0.1:${port}/report?token=${token}`)})` }] },
-};
+} satisfies Plugin;
 export default (env: unknown) => mergeConfig((typeof app === "function" ? (app as (e: unknown) => UserConfig)(env) : app) as UserConfig, { plugins: [smoke] });
