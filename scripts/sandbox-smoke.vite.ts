@@ -40,8 +40,13 @@ function inPage(vault: typeof VAULT, to: string) {
   /** The mode of the self-test's kept result, and nothing else of it. */
   const result = (raw: string | null): { mode: string } | null => {
     if (raw === null) return null;
-    let mode: unknown;
-    try { mode = (JSON.parse(raw) as { mode?: unknown } | null)?.mode; } catch { /* not one the app can read either */ }
+    // the same test as parseSelfTest (src/applet/selftest/gate.ts): a result the app wouldn't read is "unreadable"
+    let mode: unknown = "unreadable";
+    try {
+      const v = JSON.parse(raw) as Record<string, unknown> | null;
+      const filled = (k: string) => typeof v?.[k] === "string" && v[k] !== "";
+      if (v && typeof v === "object" && filled("platform") && typeof v.passedAt === "string" && filled("appVersion") && filled("userAgent")) mode = v.mode ?? "sealed";
+    } catch { /* not one the app can read either */ }
     return { mode: mode === "sealed" || mode === "approved-code" ? mode : "unreadable" };
   };
   let quiet = 0, opened = false;
