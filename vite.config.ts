@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,12 +40,16 @@ function hosted(sandbox: string | null): Plugin {
   } };
 }
 
-// What the build a preview serves declares: its hosted.json, a file of its own (not a link to one).
+// What the build a preview serves declares: its hosted.json, a file of its own (not a link to one). Opened once, so what is
+// checked is what is read; O_NONBLOCK, so a pipe there is refused instead of waited on.
 function declared({ root, build }: PreviewServer["config"]) {
   const at = resolve(root, build.outDir, "hosted.json");
   try {
-    if (!lstatSync(at).isFile()) throw new Error("it isn't a regular file");
-    return readManifest(readFileSync(at, "utf8"));
+    const fd = openSync(at, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!fstatSync(fd).isFile()) throw new Error("it isn't a regular file");
+      return readManifest(readFileSync(fd, "utf8"));
+    } finally { closeSync(fd); }
   } catch (e) { throw new Error(`No build to preview: ${at} can't be used (${(e as Error).message}). Run npm run build first.`, { cause: e }); }
 }
 

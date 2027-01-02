@@ -1,5 +1,6 @@
 // @vitest-environment node
 // `vite preview` itself (vite.config.ts), on a build's folder made here: it goes by that build's hosted.json, read once as it starts.
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -39,11 +40,14 @@ it("serves the build's policy and its proxy, and keeps both when the build chang
   } finally { await server.close(); }
 }, 60_000);
 
-it("doesn't start on a build with no hosted.json, a linked one, or one that declares no policy", async () => {
+it("doesn't start on a build with no hosted.json, a linked one, a pipe, or one that declares no policy", async () => {
   await expect(start()).rejects.toThrow(/No build to preview/);
   declare(null);
   renameSync(at, join(dist, "other.json"));
   symlinkSync(join(dist, "other.json"), at);
+  await expect(start()).rejects.toThrow(/No build to preview: .*ELOOP/);
+  rmSync(at);
+  execFileSync("mkfifo", [at]);
   await expect(start()).rejects.toThrow(/isn't a regular file/);
   rmSync(at);
   writeFileSync(at, JSON.stringify({ csp: "" }));

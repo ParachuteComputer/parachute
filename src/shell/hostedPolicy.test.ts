@@ -55,11 +55,25 @@ describe("the policy a web host sends with the app's page", () => {
   it("stops a build whose policy doesn't let the page's own script run, or has another directive decide that", () => {
     const { "script-src": _, ...none } = app;
     for (const sandbox of [null, told]) {
-      for (const policy of [none, { ...app, "script-src": "" }, { ...app, "script-src": "tauri: 'unsafe-inline'" }]) expect(() => hostedCsp(policy, sandbox)).toThrow(/no script-src 'self'/);
+      for (const policy of [none, { ...app, "script-src": "" }, { ...app, "script-src": "tauri: 'unsafe-inline'" }]) expect(() => hostedCsp(policy, sandbox)).toThrow(/script-src must be 'self'/);
       for (const k of ["script-src-elem", "script-src-attr"]) expect(() => hostedCsp({ ...app, [k]: "'self' 'unsafe-inline'" }, sandbox)).toThrow(`the policy has ${k}`);
     }
   });
+  it("takes no other script source, in a build or from its hosted.json: it would switch the page's own off, or add to them", () => {
+    for (const sandbox of [null, told]) {
+      const own = sandbox ? "'self'" : "'self' 'unsafe-inline'", made = JSON.stringify(hostedManifest(app, sandbox));
+      for (const more of ["'strict-dynamic'", "'nonce-abc'", "'sha256-abc='", "https://cdn.example", "https:", "*", "'unsafe-eval'"]) {
+        expect(() => hostedCsp({ ...app, "script-src": `'self' 'unsafe-inline' ${more}` }, sandbox), more).toThrow(/script-src must be/);
+        expect(() => readManifest(made.replace(`script-src ${own};`, `script-src ${own} ${more};`)), more).toThrow(/script-src must be/);
+      }
+    }
+  });
+  it("frames nothing but an origin the proxy can be at, whoever asks", () => {
+    for (const bad of ["", "not-an-origin", "https://frames.example; script-src *", "https://frames.example,default-src", "https://frames.example\r\nx:1", "https://*.example"])
+      for (const make of [framing, hostedCsp, hostedManifest]) expect(() => make(app, bad), JSON.stringify(bad)).toThrow(/isn't an origin/);
+  });
   it("reads keywords in any case, as a browser does", () => {
+    expect(hostedCsp({ ...app, "script-src": "'SELF' 'Unsafe-Inline'" })).toContain("; script-src 'SELF' 'Unsafe-Inline';");
     expect(hostedCsp({ ...app, "script-src": "'Self'  'Unsafe-Inline'" }, told)).toContain("; script-src 'Self';");
   });
   it("stops a build, and the dev server, whose policy has a name or a value that could say something else", () => {

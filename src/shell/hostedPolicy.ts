@@ -29,17 +29,18 @@ function policyOf(directives: [string, string][]): Policy {
   return policy;
 }
 const sources = (value = "") => value.split(" ").filter(Boolean);
-/** A keyword counts in any case, as a browser reads it. */
-const has = (value: string | undefined, keyword: string) => sources(value).some((s) => s.toLowerCase() === keyword);
+/** A source counts in any case, as a browser reads it. */
+const has = (value: string | undefined, source: string) => sources(value).some((s) => s.toLowerCase() === source);
 
 /** `policy` if a built page can go by it, or an error: its own script runs, and its frames do, either as srcdoc (which needs
- *  inline script in the page too) or on the sandbox origin (and then the page runs none). Only `script-src` says so: -elem or -attr would decide instead of it. */
+ *  inline script in the page too) or on the sandbox origin (and then the page runs none). So `script-src` is one of two values
+ *  and nothing else: a nonce, a hash or 'strict-dynamic' would switch those sources off, and a host's address would add to them.
+ *  Only `script-src` says so: -elem or -attr would decide instead of it. */
 function forPage(policy: Policy, sandbox: string | null): Policy {
   const instead = ["script-src-elem", "script-src-attr"].find((k) => k in policy);
   if (instead) throw new Error(`the policy has ${instead}, which would decide instead of script-src`);
-  if (!has(policy["script-src"], "'self'")) throw new Error("the policy has no script-src 'self', which the page's own script needs");
-  if (!sandbox && !has(policy["script-src"], "'unsafe-inline'")) throw new Error("the policy has no script-src 'unsafe-inline', which srcdoc frames need");
-  if (sandbox && has(policy["script-src"], "'unsafe-inline'")) throw new Error(`the policy has script-src 'unsafe-inline', though frames run on ${sandbox}`);
+  const needed = sandbox ? "'self'" : "'self' 'unsafe-inline'", script = sources(policy["script-src"]).join(" ");
+  if (script.toLowerCase() !== needed) throw new Error(`the policy's script-src must be ${needed} when frames run ${sandbox ? `on ${sandbox}` : "as srcdoc"}, not ${JSON.stringify(script)}`);
   if (sandbox && !has(policy["frame-src"], sandbox)) throw new Error(`the policy has no frame-src ${sandbox}, where frames run`);
   return policy;
 }
@@ -52,7 +53,8 @@ export const headerOf = (policy: Policy) => Object.entries(policy).map(([k, v]) 
  *  its page has an inline script (vite.config.ts). */
 export function framing(app: Policy, sandbox: string | null): Policy {
   const own = policyOf(Object.entries(app));
-  if (!sandbox) return own;
+  if (sandbox === null) return own;
+  if (!parseSandboxOrigin(sandbox)) throw new Error(`the policy can't frame ${JSON.stringify(sandbox)}: it isn't an origin the sandbox proxy can be at`);
   if (!own["frame-src"]) throw new Error("the app's policy has no frame-src to add PARACHUTE_SANDBOX_ORIGIN to");
   return { ...own, "frame-src": `${own["frame-src"]} ${sandbox}` };
 }
