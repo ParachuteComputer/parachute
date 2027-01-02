@@ -1,0 +1,46 @@
+// @vitest-environment node
+// `vite preview` itself (vite.config.ts), on a build's folder made here: it goes by that build's hosted.json, read once as it starts.
+import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { preview } from "vite";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { hostedManifest, previewCsp } from "./hostedPolicy";
+
+const app = { "default-src": "'self'", "connect-src": "'self'", "script-src": "'self' 'unsafe-inline'", "frame-src": "about:" };
+let dist = "", at = "";
+const declare = (sandbox: string | null) => { const m = hostedManifest(app, sandbox); writeFileSync(at, JSON.stringify(m)); return previewCsp(m.csp); };
+const start = () => preview({ configFile: "vite.config.ts", logLevel: "silent", build: { outDir: dist }, preview: { port: 0, host: "127.0.0.1", strictPort: false } });
+const freePort = () => new Promise<number>((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => ok(port)); }); });
+
+beforeEach(() => {
+  dist = mkdtempSync(join(tmpdir(), "preview-")); at = join(dist, "hosted.json");
+  writeFileSync(join(dist, "index.html"), "the page");
+  vi.stubEnv("PARACHUTE_SANDBOX_ORIGIN", "not an origin"); // a preview never reads it
+});
+afterEach(() => { vi.unstubAllEnvs(); rmSync(dist, { recursive: true }); });
+
+it("serves the build's policy and its proxy, and keeps both when the build changes under it", async () => {
+  const sandbox = `http://127.0.0.1:${await freePort()}`, policy = declare(sandbox);
+  const server = await start();
+  try {
+    const page = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}/`;
+    const policyNow = async () => (await fetch(page)).headers.get("content-security-policy");
+    expect(await policyNow()).toBe(policy);
+    expect((await fetch(`${sandbox}/sandbox.html`)).status).toBe(200);
+    declare(null);
+    expect(await policyNow()).toBe(policy);
+  } finally { await server.close(); }
+}, 60_000);
+
+it("doesn't start on a build with no hosted.json, a linked one, or one that declares no policy", async () => {
+  await expect(start()).rejects.toThrow(/No build to preview/);
+  declare(null);
+  renameSync(at, join(dist, "other.json"));
+  symlinkSync(join(dist, "other.json"), at);
+  await expect(start()).rejects.toThrow(/isn't a regular file/);
+  rmSync(at);
+  writeFileSync(at, JSON.stringify({ csp: "" }));
+  await expect(start()).rejects.toThrow(/declares no policy/);
+}, 60_000);

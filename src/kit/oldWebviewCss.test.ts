@@ -7,9 +7,9 @@
 // and the failure line's style (code.ts modulePage). Each :has(), color-mix(), light-dark() or dvh/svh/lvh in it is
 // guarded (oldWebviewCss.testlib.ts) or one of the known :has() uses below, each with what the old WebView draws instead.
 import { join } from "node:path";
-import { build, type Plugin, type PluginOption, type Rollup } from "vite";
+import { build, type Plugin, type Rollup } from "vite";
 import { beforeAll, describe, expect, it } from "vitest";
-import app from "../../vite.config";
+import { appConfig } from "../../vite.config";
 import { asOldWebView } from "../../e2e/oldwebview";
 import { modulePage } from "../applet/code";
 import { cssOf, DEFAULT_THEME, onScreen, tokensOf } from "../theme/theme";
@@ -23,7 +23,8 @@ const KNOWN_HAS: Record<string, string> = {};
 
 type Shipped = { head: string; embed: string; note: string; failure: string };
 let shipped: Shipped;
-const kits = ((app as { plugins?: PluginOption[] }).plugins ?? []).flat().filter((p): p is Plugin => !!p && typeof p === "object" && "name" in p && String(p.name).startsWith("virtual:"));
+const app = appConfig(null);
+const kits = (app.plugins ?? []).flat().filter((p): p is Plugin => !!p && typeof p === "object" && "name" in p && String(p.name).startsWith("virtual:"));
 
 /** frameHead and the note kit, built by Vite with the app's own plugins (as the app's build inlines them). */
 async function buildShipped(): Promise<Shipped> {

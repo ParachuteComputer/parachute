@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { framing, hostedCsp, hostedManifest, previewCsp } from "./hostedPolicy";
+import { framing, hostedCsp, hostedManifest, previewCsp, readManifest } from "./hostedPolicy";
 import { FRAME_DOC_CSP } from "./frameDoc";
 
 const app = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).app.security.csp as Record<string, string>;
@@ -48,33 +48,30 @@ describe("the policy a web host sends with the app's page", () => {
     expect(here).toContain("frame-src about: http://127.0.0.1:4174;");
     expect(here).toContain("; script-src 'self';");
   });
-  it("stops a build with a sandbox origin whose policy doesn't let the page's own script run", () => {
+  const told = "https://frames.example";
+  it("stops a build whose policy doesn't let the page's own script run, or has another directive decide that", () => {
     const { "script-src": _, ...none } = app;
-    for (const policy of [none, { ...app, "script-src": "" }, { ...app, "script-src": "tauri: 'unsafe-inline'" }]) {
-      expect(() => hostedCsp(policy, "https://frames.example")).toThrow(/script-src/);
-      expect(() => hostedCsp(policy)).not.toThrow();
+    for (const sandbox of [null, told]) {
+      for (const policy of [none, { ...app, "script-src": "" }, { ...app, "script-src": "tauri: 'unsafe-inline'" }]) expect(() => hostedCsp(policy, sandbox)).toThrow(/no script-src 'self'/);
+      for (const k of ["script-src-elem", "script-src-attr"]) expect(() => hostedCsp({ ...app, [k]: "'self' 'unsafe-inline'" }, sandbox)).toThrow(`the policy has ${k}`);
     }
   });
-  it("drops 'unsafe-inline' in any case, from a directive named in any case, and from those that would decide instead of script-src", () => {
-    const { "script-src": _, ...rest } = app;
-    const page = hostedCsp({ ...rest, "Script-Src": "'self' 'Unsafe-Inline'", "SCRIPT-SRC-ELEM": "'self' 'unsafe-inline'", "Script-Src-Attr": "'unsafe-hashes' 'unsafe-inline'" }, "https://frames.example");
-    expect(page.split("; ").filter((d) => /^script/i.test(d))).toEqual(["script-src 'self'", "script-src-elem 'self'", "script-src-attr 'unsafe-hashes'"]);
-    expect(page).toContain(`; style-src ${app["style-src"]};`);
+  it("reads keywords in any case, as a browser does", () => {
+    expect(hostedCsp({ ...app, "script-src": "'Self'  'Unsafe-Inline'" }, told)).toContain("; script-src 'Self';");
   });
-  it("stops a build whose policy names a directive twice, in whatever case", () => {
-    for (const sandbox of [null, "https://frames.example"]) expect(() => hostedCsp({ ...app, "Script-Src": "'self'" }, sandbox)).toThrow(/script-src twice/);
-    expect(hostedCsp({ ...app, "Frame-Ancestors": "'self'" }).match(/frame-ancestors [^;]*/gi)).toEqual(["frame-ancestors 'self'"]);
+  it("stops a build, and the dev server, whose policy has a name or a value that could say something else", () => {
+    for (const bad of [{ "Script-Src": "'self'" }, { "script-src ": "'self'" }, { "x;script-src": "*" }, { "": "'self'" },
+      ...["'self' 'unsafe-inline';", "'self'; script-src *", "'self', script-src *", "'self'\t'unsafe-inline'", "'self'\n", "'self'\u007f", "'self'\u2003'unsafe-inline'"].map((v) => ({ "script-src": v }))])
+      for (const sandbox of [null, told]) for (const make of [hostedCsp, framing]) expect(() => make({ ...app, ...bad } as Record<string, string>, sandbox), JSON.stringify(bad)).toThrow(/^the policy/);
   });
-  it("stops a build with a sandbox origin that would leave a script directive empty, or the page's own script refused by script-src-elem", () => {
-    const more: [Record<string, string>, RegExp][] = [
-      [{ "script-src-elem": "'unsafe-inline'" }, /leaves script-src-elem empty/],
-      [{ "Script-Src-Attr": "tauri: 'unsafe-inline'" }, /leaves script-src-attr empty/],
-      [{ "script-src-elem": "https://cdn.example 'unsafe-inline'" }, /no script-src-elem 'self'/],
-    ];
-    for (const [extra, why] of more) {
-      expect(() => hostedCsp({ ...app, ...extra }, "https://frames.example")).toThrow(why);
-      expect(() => hostedCsp({ ...app, ...extra })).not.toThrow();
-    }
+  it("reads back what a build declares, and refuses what its page can't go by", () => {
+    for (const sandbox of [null, told]) expect(readManifest(JSON.stringify(hostedManifest(app, sandbox)))).toEqual({ csp: hostedCsp(app, sandbox), sandbox });
+    // the directives apart however they were joined, so what a preview adds finds its own
+    expect(readManifest(JSON.stringify({ csp: "script-src 'self';connect-src 'self' ;" })).csp).toBe("script-src 'self'; connect-src 'self'");
+    for (const m of [null, {}, { csp: null }, { csp: "" }, { csp: " ; " }, { csp: ["script-src 'self'"] }, { csp: "default-src 'self'" }, { csp: "script-src *; script-src 'self'" }, { csp: "script-src 'self', script-src *" }, { csp: "script-src 'self'; script-src-elem *" },
+      { csp, sandbox: told }, { csp: hostedCsp(app, told), sandbox: `${told}/x` }, { csp: hostedCsp(app, told), sandbox: "" }, { csp: hostedCsp(app, told), sandbox: 1 }])
+      expect(() => readManifest(JSON.stringify(m)), JSON.stringify(m)).toThrow();
+    expect(() => readManifest("{")).toThrow();
   });
   it("leaves the dev server's page its inline script (@vitejs/plugin-react's), and the unconfigured page as it is", () => {
     expect(framing(app, "https://frames.example")["script-src"]).toBe("'self' 'unsafe-inline'");
